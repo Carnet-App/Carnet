@@ -13,6 +13,7 @@ import { backupIndex } from '../lib/alts';
 import { fromYourList } from '../lib/nearby';
 import { hoursLine, closedDays, priceSigns, openAt } from '../lib/facts';
 import { bestNow, whyTag } from '../lib/bestNow';
+import { pickFour, picksLine, partOfDay } from '../lib/picks';
 import VisitBlock, { NearPlan } from './VisitBlock';
 import { useHop, hasTransit, linesText } from '../lib/travel';
 import { useNear, setNear, planAnchors, placeAnchor, beforeTime } from '../lib/near';
@@ -91,6 +92,11 @@ export default function Places({ t, me, city, onBack, open }) {
   const [price, setPrice] = useState('0');
   const [openNow, setOpenNow] = useState(false);
   const [showPassed, setShowPassed] = useState(false);
+  // Suggestions first: four picks, then sections folded away; the whole list is a page of its own.
+  const [whole, setWhole] = useState(false);
+  const [round, setRound] = useState(0);
+  const [opened, setOpened] = useState(() => new Set());
+  const toggle = (k) => setOpened((o) => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const [within, setWithinS] = useState(() => keep('within', '0'));
   const [who, setWho] = useState('any');
   const [status, setStatus] = useState('all');
@@ -167,9 +173,12 @@ export default function Places({ t, me, city, onBack, open }) {
     const further = { key: 'further', title: `Further from ${nearA.name}`, sub: '', rows: far.sort((a, b) => (a.walk ?? 9e9) - (b.walk ?? 9e9)) };
     return at < 0 ? [...kept, further] : [...kept.slice(0, at), further, ...kept.slice(at)];
   };
-  const groups = best
+  const suggesting = !!best && !whole && !q.trim() && c === 'all' && status === 'all';
+  const four = suggesting ? pickFour(best, round) : null;
+  const picked = new Set((four?.picks || []).map((p) => p.id));
+  const groups = best && !whole
     ? nearCut(best.groups.map((g) => ({ title: before ? g.title.replace(/ · now$/, ` · before ${nearA.name}`).replace(/ · later today$/, ' · later that day') : g.title, sub: '', rows: g.rows, key: g.key })))
-    : (sort === 'near' || sort === 'best') && from
+    : (sort === 'near' || sort === 'best' || whole) && from
     ? BANDS.map(([max, title, sub], i) => ({ title, sub, rows: list.filter((p) => p.walk != null && p.walk < max && (i === 0 || p.walk >= BANDS[i - 1][0])) }))
       .concat([{ title: 'Not on the map yet', sub: '', rows: list.filter((p) => p.walk == null) }]).filter((g) => g.rows.length)
     : [{ title: '', sub: '', rows: list }];
@@ -233,16 +242,50 @@ export default function Places({ t, me, city, onBack, open }) {
           <button aria-label="Back to near you" onClick={() => setNear(null)} style={{ background: 'none', border: 0, cursor: 'pointer', display: 'flex' }}><Icon n="close" size={14} color="#4A3F9C" /></button>
         </div>
       )}
-      {best?.strip.length > 0 && !q.trim() && c === 'all' && <NowStrip rows={best.strip} onOpen={setDetail} title={before ? `Before ${nearA.name} · near it` : nearA ? `Near ${nearA.name}` : 'Fits now · near you'} timeFor={before ? timeFor : null} />}
-
-      {groups.map((g) => (
-        <div key={g.key || g.title || 'all'} className="col" style={{ gap: 6 }}>
-          {g.title && <div className="k" style={{ marginTop: 4, color: GROUP_COLOR[g.key] || 'var(--mute)' }}>{g.title}{g.sub ? ` · ${g.sub}` : ''}</div>}
-          <div className={view === 'cards' ? 'col' : ''} style={view === 'cards' ? { gap: 8 } : { borderRadius: 14, overflow: 'hidden', border: '1px solid var(--line)', background: 'var(--card)' }}>
-            {g.rows.map((p, i) => <PlaceRow key={p.id} p={p} first={!i} rich={view === 'cards'} faded={g.key === 'been' || g.key === 'done' || g.key === 'further'} it={onTrip.get(p.id)} backup={backups.get(p.id)} t={t} been={been(p)} votes={rated.get(p.id)} by={!mine(p) && onTrip.get(p.id)?.created_by_email ? nameOf(t.members, onTrip.get(p.id).created_by_email) : null} onOpen={() => setDetail(p)} onAdd={() => setQuick(p)} />)}
-          </div>
+      {whole && (
+        <div className="between" style={{ alignItems: 'baseline' }}>
+          <button className="link" style={{ textDecoration: 'none', font: '400 26px/1 var(--serif)', color: 'var(--ink)' }} onClick={() => { setWhole(false); setOpened(new Set()); }}>‹ All {base.length} places</button>
+          <span className="s">nearest first</span>
         </div>
-      ))}
+      )}
+      {suggesting && four.picks.length > 0 && (
+        <Picks rows={four.picks} rich={view === 'cards'} t={t} onOpen={setDetail} onAdd={setQuick} onMore={() => setRound((r) => r + 1)}
+          title={before ? `Before ${nearA.name}` : nearA ? `Near ${nearA.name}` : `${partOfDay()}${from === here ? ', near you' : ''}`}
+          sub={`${picksLine(four.picks)} · not been yet`} timeFor={before ? timeFor : null} />
+      )}
+
+      {(() => {
+        // Sections fold: the first shows its top three, the rest just a heading and a count, until
+        // opened. A search or a category shows everything that matches, unfolded.
+        const folding = !q.trim() && c === 'all';
+        const shown = groups.map((g) => ({ ...g, rows: suggesting ? g.rows.filter((p) => !picked.has(p.id)) : g.rows })).filter((g) => g.rows.length);
+        const first = shown.find((g) => !['been', 'done', 'further'].includes(g.key))?.key ?? shown[0]?.key ?? shown[0]?.title;
+        return shown.map((g) => {
+          const key = g.key || g.title || 'all';
+          const isOpen = !folding || opened.has(key);
+          const preview = folding && !isOpen && key === first;
+          const rows = isOpen ? g.rows : preview ? g.rows.slice(0, 3) : [];
+          const left = g.rows.length - rows.length;
+          const row = (p, i) => <PlaceRow key={p.id} p={p} first={!i} rich={view === 'cards'} faded={g.key === 'been' || g.key === 'done' || g.key === 'further'} it={onTrip.get(p.id)} backup={backups.get(p.id)} t={t} been={been(p)} votes={rated.get(p.id)} by={!mine(p) && onTrip.get(p.id)?.created_by_email ? nameOf(t.members, onTrip.get(p.id).created_by_email) : null} onOpen={() => setDetail(p)} onAdd={() => setQuick(p)} />;
+          return (
+            <div key={key} className="col" style={{ gap: 6, opacity: g.key === 'been' && !isOpen ? 0.8 : 1 }}>
+              {(g.title || folding) && (
+                <button className="between" onClick={() => folding && toggle(key)} style={{ minHeight: 40, background: folding && !rows.length ? 'var(--card)' : 'none', border: folding && !rows.length ? '1px solid var(--soft)' : 0, borderRadius: 14, padding: folding && !rows.length ? '0 12px' : '4px 0 0', cursor: folding ? 'pointer' : 'default', textAlign: 'left', gap: 10, color: 'inherit' }}>
+                  <span className="row" style={{ gap: 8, minWidth: 0 }}><span style={{ width: 8, height: 8, borderRadius: 4, flex: 'none', background: GROUP_COLOR[g.key] || 'var(--mute)' }} /><span className="k" style={{ color: GROUP_COLOR[g.key] || 'var(--mute)' }}>{g.title || 'Your places'}{g.sub ? ` · ${g.sub}` : ''}</span></span>
+                  {folding && <span className="row" style={{ gap: 8, flex: 'none' }}><span className="s">{g.rows.length}</span>{(isOpen || !rows.length) && <span className="pill" style={{ background: 'var(--soft)', color: 'var(--ink)', fontWeight: 600 }}>{isOpen ? 'Less ▴' : 'Show ▾'}</span>}</span>}
+                </button>
+              )}
+              {rows.length > 0 && (
+                <div className={view === 'cards' ? 'col' : ''} style={view === 'cards' ? { gap: 8 } : { borderRadius: 14, overflow: 'hidden', border: '1px solid var(--line)', background: 'var(--card)' }}>
+                  {rows.map(row)}
+                </div>
+              )}
+              {preview && left > 0 && <button className="pill" onClick={() => toggle(key)} style={{ alignSelf: 'center', background: 'var(--soft)', color: 'var(--ink)', fontWeight: 600, border: 0, cursor: 'pointer', padding: '7px 12px' }}>Show {left} more ▾</button>}
+            </div>
+          );
+        });
+      })()}
+      {suggesting && <button className="btn block" style={{ height: 50 }} onClick={() => { setWhole(true); setOpened(new Set()); window.scrollTo?.(0, 0); }}>See your whole list · {base.length} places</button>}
       {best && (best.passed > 0 || showPassed) && (
         <button className="link mute" style={{ alignSelf: 'center' }} onClick={() => setShowPassed(!showPassed)}>{showPassed ? 'Hide the ones you passed on' : `Show ${best.passed} you passed on`}</button>
       )}
@@ -322,6 +365,41 @@ function NearPicker({ t, places, here, home, onClose }) {
         {found && !found.length && <div className="s">Nothing found for “{q}”.</div>}
       </div>
     </Sheet>
+  );
+}
+
+// The four picks: what suits now and what's next, from your list, not been; the arrow brings
+// the next four.
+function Picks({ rows, rich, t, title, sub, timeFor, onOpen, onAdd, onMore }) {
+  return (
+    <div className="col" style={{ gap: 10 }}>
+      <div className="between" style={{ gap: 10 }}>
+        <div style={{ minWidth: 0 }}><div style={{ font: '400 24px/1.1 var(--serif)' }}>{title}</div><div className="s">{sub}</div></div>
+        <button aria-label="New suggestions" onClick={onMore} style={{ width: 44, height: 44, flex: 'none', borderRadius: 22, border: '1px solid var(--line)', background: 'var(--card)', display: 'grid', placeItems: 'center', cursor: 'pointer' }}><Icon n="refresh" size={18} /></button>
+      </div>
+      <div style={{ display: 'flex', gap: 10, overflowX: 'auto', scrollbarWidth: 'none', margin: '0 -20px', padding: '0 20px', scrollSnapType: 'x mandatory' }}>
+        {rows.map((p) => {
+          const k = cat(p.category);
+          const hl = hoursLine(p.hours);
+          const tag = timeFor?.(p) && p.win ? `${whyTag(p).split(' · ')[0]} · ${timeFor(p)}` : whyTag(p);
+          const meta = [p.cuisine, priceSigns(p), p.walk != null && away(p.walk)].filter(Boolean).join(' · ');
+          return (
+            <div key={p.id} style={{ width: rich ? 172 : 150, flex: 'none', position: 'relative', scrollSnapAlign: 'start' }}>
+              <button onClick={() => onOpen(p)} style={{ width: '100%', background: 'var(--card)', border: '1px solid var(--soft)', borderRadius: 16, overflow: 'hidden', padding: 0, textAlign: 'left', cursor: 'pointer', color: 'inherit', display: 'block' }}>
+                {rich && <PlacePhoto p={p} size={undefined} style={{ display: 'block', width: '100%', height: 96, borderRadius: 0, objectFit: 'cover' }} />}
+                <span className="col" style={{ padding: rich ? '9px 11px 11px' : '10px 11px', gap: 3 }}>
+                  {tag && <span className="pill" style={{ alignSelf: 'flex-start', background: k.bg, color: k.color, fontSize: 11 }}>{tag}</span>}
+                  <span style={{ font: '400 18px/1.15 var(--serif)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', paddingRight: rich ? 0 : 30 }}>{p.name}</span>
+                  {meta && <span className="s" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta}</span>}
+                  {hl && <span className="s" style={{ color: TONE[hl.tone], fontWeight: 600 }}>{hl.text}</span>}
+                </span>
+              </button>
+              {t && <button aria-label={'Add ' + p.name + ' to the plan'} onClick={() => onAdd(p)} style={{ position: 'absolute', top: rich ? 8 : 8, right: 8, width: 36, height: 36, borderRadius: 18, border: 0, background: 'rgba(250,248,243,.94)', boxShadow: '0 1px 4px rgba(30,26,22,.25)', display: 'grid', placeItems: 'center', cursor: 'pointer' }}><Icon n="plus" size={16} /></button>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 

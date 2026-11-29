@@ -29,6 +29,7 @@ const P = {
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
   ticket: <><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><path d="M14 14h3v3M21 14v7h-7" /></>,
   nav: <path d="M3 11 21 3l-8 18-2-8z" />,
+  refresh: <><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></>,
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>,
   share: <path d="M12 3v12M7 8l5-5 5 5M5 15v5h14v-5" />,
   trash: <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" />,
