@@ -32,8 +32,31 @@ test('refresh moves both pairs on, and comes round again', () => {
   assert.deepEqual(pickFour(b, 2).picks.map((p) => p.id).slice(0, 2), r0.slice(0, 2), '4 dinners: round 2 is round 0 again');
 });
 
-test('dinner already planned: drinks fill the picks', () => {
+test('dinner already planned: drinks lead, with a dinner alternative', () => {
   const { picks } = pickFour(best(sun(19, 57), { dayItems: [{ start_time: '20:00', category: 'eat' }] }));
-  assert.ok(picks.every((p) => p.category === 'drink'));
-  assert.equal(picks.length, 3, 'only three drinks within a short walk');
+  assert.equal(picks.length, 4);
+  assert.ok(picks.slice(0, 2).every((p) => p.category === 'drink'));
+  assert.ok(picks.some((p) => p.alt && p.category === 'eat'));
+  assert.ok(!picks.some((p) => p.id === 'Been'));
+});
+
+test('no pin, no pick; too few nearby: look a little further', () => {
+  const ps = [P('NoPin', 'drink', null), P('Near', 'drink', 10), P('Mid1', 'drink', 25), P('Mid2', 'drink', 30), P('Far', 'drink', 50)];
+  const b = bestNow(ps, { date: sun(20, 30), me: 'seb', dayItems: [{ start_time: '19:00', category: 'eat' }] });
+  const ids = pickFour(b, 0).picks.map((p) => p.id);
+  assert.ok(!ids.includes('NoPin'));
+  assert.deepEqual(ids.sort(), ['Mid1', 'Mid2', 'Near']);
+});
+
+test('dinner on the plan: drinks, plus a dinner alternative or two', () => {
+  const ps = [P('D1', 'eat', 5), P('D2', 'eat', 8), P('B1', 'drink', 6), P('B2', 'drink', 9), P('B3', 'drink', 12)];
+  const b = bestNow(ps, { date: sun(20, 30), me: 'seb', dayItems: [{ start_time: '20:00', category: 'eat' }] });
+  const { picks } = pickFour(b, 0);
+  assert.equal(picks.length, 4);
+  assert.ok(picks.filter((p) => p.alt).length >= 1, 'a dinner alternative');
+  assert.ok(picks.filter((p) => p.category === 'drink').length >= 2);
+  assert.match(picksLine(picks), /for drinks/);
+  // Only one drink nearby: still four, with dinner alternatives filling in.
+  const few = bestNow([P('D1', 'eat', 5), P('D2', 'eat', 8), P('D3', 'eat', 9), P('B1', 'drink', 6)], { date: sun(20, 30), me: 'seb', dayItems: [{ start_time: '20:00', category: 'eat' }] });
+  assert.equal(pickFour(few, 0).picks.length, 4);
 });

@@ -174,7 +174,7 @@ export default function Places({ t, me, city, onBack, open }) {
     return at < 0 ? [...kept, further] : [...kept.slice(0, at), further, ...kept.slice(at)];
   };
   const suggesting = !!best && !whole && !q.trim() && c === 'all' && status === 'all';
-  const four = suggesting ? pickFour(best, round) : null;
+  const four = suggesting ? pickFour(best, round, { known: !!from }) : null;
   const picked = new Set((four?.picks || []).map((p) => p.id));
   const groups = best && !whole
     ? nearCut(best.groups.map((g) => ({ title: before ? g.title.replace(/ · now$/, ` · before ${nearA.name}`).replace(/ · later today$/, ' · later that day') : g.title, sub: '', rows: g.rows, key: g.key })))
@@ -271,7 +271,7 @@ export default function Places({ t, me, city, onBack, open }) {
             <div key={key} className="col" style={{ gap: 6, opacity: g.key === 'been' && !isOpen ? 0.8 : 1 }}>
               {(g.title || folding) && (
                 <button className="between" onClick={() => folding && toggle(key)} style={{ minHeight: 40, background: folding && !rows.length ? 'var(--card)' : 'none', border: folding && !rows.length ? '1px solid var(--soft)' : 0, borderRadius: 14, padding: folding && !rows.length ? '0 12px' : '4px 0 0', cursor: folding ? 'pointer' : 'default', textAlign: 'left', gap: 10, color: 'inherit' }}>
-                  <span className="row" style={{ gap: 8, minWidth: 0 }}><span style={{ width: 8, height: 8, borderRadius: 4, flex: 'none', background: GROUP_COLOR[g.key] || 'var(--mute)' }} /><span className="k" style={{ color: GROUP_COLOR[g.key] || 'var(--mute)' }}>{g.title || 'Your places'}{g.sub ? ` · ${g.sub}` : ''}</span></span>
+                  <span className="row" style={{ gap: 8, minWidth: 0 }}><span style={{ width: 8, height: 8, borderRadius: 4, flex: 'none', background: tint(g) }} /><span className="k" style={{ color: tint(g) }}>{g.title || 'Your places'}{g.sub ? ` · ${g.sub}` : ''}</span></span>
                   {folding && <span className="row" style={{ gap: 8, flex: 'none' }}><span className="s">{g.rows.length}</span>{(isOpen || !rows.length) && <span className="pill" style={{ background: 'var(--soft)', color: 'var(--ink)', fontWeight: 600 }}>{isOpen ? 'Less ▴' : 'Show ▾'}</span>}</span>}
                 </button>
               )}
@@ -315,6 +315,11 @@ export default function Places({ t, me, city, onBack, open }) {
 // matters (type, walk, who added it, been / thumbs, or what's missing). On the right, when it's
 // on the plan, or + to put it there.
 const GROUP_COLOR = { now: '#A8472A', later: '#8E3A5C', any: '#2E5C8A', done: 'var(--mute)', been: '#24563F', further: 'var(--mute)' };
+// A section's colour: its kind of place when it's all one kind (Drinks · now in drink colour).
+const tint = (g) => {
+  const kinds = new Set(g.rows.map((r) => r.category));
+  return ['now', 'later'].includes(g.key) && kinds.size === 1 ? cat([...kinds][0]).color : GROUP_COLOR[g.key] || 'var(--mute)';
+};
 const TONE = { open: '#2F6B57', warn: '#8A5A14', later: '#8A5A14', closed: '#A8472A' };
 const away = (w) => (w > 45 ? `${(w * 80 / 1300).toFixed(1)} km` : `${w} min`);
 // Why the place is worth it, in a line: cuisine and price, else the start of its note.
@@ -381,17 +386,18 @@ function Picks({ rows, rich, t, title, sub, timeFor, onOpen, onAdd, onMore }) {
         {rows.map((p) => {
           const k = cat(p.category);
           const hl = hoursLine(p.hours);
-          const tag = timeFor?.(p) && p.win ? `${whyTag(p).split(' · ')[0]} · ${timeFor(p)}` : whyTag(p);
+          const tag = p.alt ? `${whyTag(p).split(' · ')[0]} · alternative` : timeFor?.(p) && p.win ? `${whyTag(p).split(' · ')[0]} · ${timeFor(p)}` : whyTag(p);
           const meta = [p.cuisine, priceSigns(p), p.walk != null && away(p.walk)].filter(Boolean).join(' · ');
           return (
-            <div key={p.id} style={{ width: rich ? 172 : 150, flex: 'none', position: 'relative', scrollSnapAlign: 'start' }}>
-              <button onClick={() => onOpen(p)} style={{ width: '100%', background: 'var(--card)', border: '1px solid var(--soft)', borderRadius: 16, overflow: 'hidden', padding: 0, textAlign: 'left', cursor: 'pointer', color: 'inherit', display: 'block' }}>
+            <div key={p.id} style={{ width: rich ? 172 : 150, flex: 'none', position: 'relative', scrollSnapAlign: 'start', display: 'flex' }}>
+              <button onClick={() => onOpen(p)} style={{ width: '100%', background: 'var(--card)', border: '1px solid var(--soft)', borderRadius: 16, overflow: 'hidden', padding: 0, textAlign: 'left', cursor: 'pointer', color: 'inherit', display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start' }}>
                 {rich && <PlacePhoto p={p} size={undefined} style={{ display: 'block', width: '100%', height: 96, borderRadius: 0, objectFit: 'cover' }} />}
                 <span className="col" style={{ padding: rich ? '9px 11px 11px' : '10px 11px', gap: 3 }}>
                   {tag && <span className="pill" style={{ alignSelf: 'flex-start', background: k.bg, color: k.color, fontSize: 11 }}>{tag}</span>}
                   <span style={{ font: '400 18px/1.15 var(--serif)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', paddingRight: rich ? 0 : 30 }}>{p.name}</span>
-                  {meta && <span className="s" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta}</span>}
-                  {hl && <span className="s" style={{ color: TONE[hl.tone], fontWeight: 600 }}>{hl.text}</span>}
+                  <span className="s" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta || cat(p.category).label}</span>
+                  {/* Always a third line, so every card is the same height. */}
+                  <span className="s" style={{ color: hl ? TONE[hl.tone] : 'var(--mute)', fontWeight: hl ? 600 : 400, whiteSpace: 'nowrap' }}>{hl ? hl.text : 'Hours not known'}</span>
                 </span>
               </button>
               {t && <button aria-label={'Add ' + p.name + ' to the plan'} onClick={() => onAdd(p)} style={{ position: 'absolute', top: rich ? 8 : 8, right: 8, width: 36, height: 36, borderRadius: 18, border: 0, background: 'rgba(250,248,243,.94)', boxShadow: '0 1px 4px rgba(30,26,22,.25)', display: 'grid', placeItems: 'center', cursor: 'pointer' }}><Icon n="plus" size={16} /></button>}

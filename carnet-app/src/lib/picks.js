@@ -16,11 +16,14 @@ function take(pool, n, round, skip = new Set()) {
   return out;
 }
 
-export function pickFour(best, round = 0, { maxWalk = 20 } = {}) {
+export function pickFour(best, round = 0, { maxWalk = 20, wider = 35, known = true } = {}) {
   if (!best) return { picks: [], now: null, next: null };
   const g = (k) => best.groups.find((x) => x.key === k)?.rows || [];
-  // A short walk, if we know where you are; otherwise whatever ranks best.
-  const near = (r) => r.walk == null || r.walk <= maxWalk;
+  // A short walk; places with no pin can't be placed, so they're never picks (unless we don't know
+  // where you are at all). Fewer than four within a short walk: look a little further.
+  const within = (m) => (r) => (r.walk == null ? !known : r.walk <= m);
+  let near = within(maxWalk);
+  if ([...g('now'), ...g('later')].filter(near).length < 4) near = within(wider);
   const now = g('now').filter(near);
   const later = g('later').filter(near);
   // Pair by kind: what suits now and ends soonest first (dinner before drinks at 20:00, lunch
@@ -32,8 +35,20 @@ export function pickFour(best, round = 0, { maxWalk = 20 } = {}) {
   const used = new Set(a.map((r) => r.id));
   let b = take(meals[1] ? pool(meals[1].meal) : later, 2, round, used);
   b.forEach((r) => used.add(r.id));
+  // A meal already on today's plan (dinner booked): still offer one or two others for it, in
+  // case you'd rather swap. They take the second pair's place when there's no other kind to show.
+  const MEAL = new Set(['brunch', 'lunch', 'dinner']);
+  const alts = g('done').filter((r) => r.win && MEAL.has(r.win.meal) && near(r) && !r.win.sorted).map((r) => ({ ...r, alt: true }));
+  const altsNow = alts.filter((r) => r.win.now);
+  if (altsNow.length) {
+    const want = b.length ? 1 : 2;
+    const x = take(altsNow, want, round, used);
+    x.forEach((r) => used.add(r.id));
+    if (b.length > 3 - x.length) b = b.slice(0, Math.max(0, 4 - a.length - x.length));
+    b = [...b, ...x];
+  }
   // Not enough of one kind: fill from the other, then from anything later today.
-  const fill = [...now, ...later].filter((r) => !used.has(r.id));
+  const fill = [...now, ...later, ...altsNow].filter((r) => !used.has(r.id));
   const picks = [...a, ...b];
   for (const r of fill) { if (picks.length >= 4) break; picks.push(r); used.add(r.id); }
   return { picks, now: a[0]?.win?.meal || null, next: b[0]?.win?.meal || null, pools: now.length + later.length };
@@ -42,8 +57,9 @@ export function pickFour(best, round = 0, { maxWalk = 20 } = {}) {
 // "2 for dinner, 2 for drinks"
 export function picksLine(picks) {
   const n = {};
-  for (const p of picks) { const m = p.win?.meal; if (m) n[m] = (n[m] || 0) + 1; }
-  return Object.entries(n).map(([m, k]) => `${k} for ${WORD[m]}`).join(', ');
+  for (const p of picks) { const m = p.win?.meal && (p.alt ? `another ${WORD[p.win.meal]}` : WORD[p.win.meal]); if (m) n[m] = (n[m] || 0) + 1; }
+  // "2 for drinks, another dinner idea" / "2 for drinks, 2 other dinner ideas"
+  return Object.entries(n).map(([m, k]) => (m.startsWith('another') ? (k === 1 ? `${m} idea` : `${k} other ${m.slice(8)} ideas`) : `${k} for ${m}`)).join(', ');
 }
 
 // "Tonight", "This afternoon", "This morning", "Late tonight"

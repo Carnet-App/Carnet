@@ -74,7 +74,8 @@ export function bestNow(places, { ratings = new Map(), me, mineOf, dayItems = []
       if (w) w = { ...w, now: w.from - SOON <= min };
     }
     if (w && !w.sorted && !openIn(w)) w = null;
-    const row = { ...p, win: w?.sorted ? w0 : w, open, votes: v };
+    // A meal already sorted today keeps its label (dinner), so it can still be offered as an alternative.
+    const row = { ...p, win: w?.sorted ? w0 : w || (w0 && had.has(w0.meal) ? w0 : null), open, votes: v };
     // Score inside a group: open now, crew wants it, near.
     row.score = (open?.open ? 30 : open?.opens && open.opensIn <= 90 ? 15 : open ? -25 : 0) + v.up * 6 - v.down * 6 - (p.walk ?? 60) * 0.8;
     if (v.been || p.visited || down) { groups.been.push(row); continue; }
