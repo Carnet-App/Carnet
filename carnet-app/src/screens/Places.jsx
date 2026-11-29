@@ -382,7 +382,8 @@ function Picks({ rows, rich, t, title, sub, timeFor, onOpen, onAdd, onMore }) {
         <div style={{ minWidth: 0 }}><div style={{ font: '400 24px/1.1 var(--serif)' }}>{title}</div><div className="s">{sub}</div></div>
         <button aria-label="New suggestions" onClick={onMore} style={{ width: 44, height: 44, flex: 'none', borderRadius: 22, border: '1px solid var(--line)', background: 'var(--card)', display: 'grid', placeItems: 'center', cursor: 'pointer' }}><Icon n="refresh" size={18} /></button>
       </div>
-      <div style={{ display: 'flex', gap: 10, overflowX: 'auto', scrollbarWidth: 'none', margin: '0 -20px', padding: '0 20px', scrollSnapType: 'x mandatory' }}>
+      {/* Snaps to the page's margin, not the screen's edge. */}
+      <div style={{ display: 'flex', gap: 10, overflowX: 'auto', scrollbarWidth: 'none', margin: '0 -20px', padding: '0 20px', scrollSnapType: 'x mandatory', scrollPaddingInline: 20 }}>
         {rows.map((p) => {
           const k = cat(p.category);
           const hl = hoursLine(p.hours);
@@ -391,16 +392,17 @@ function Picks({ rows, rich, t, title, sub, timeFor, onOpen, onAdd, onMore }) {
           return (
             <div key={p.id} style={{ width: rich ? 172 : 150, flex: 'none', position: 'relative', scrollSnapAlign: 'start', display: 'flex' }}>
               <button onClick={() => onOpen(p)} style={{ width: '100%', background: 'var(--card)', border: '1px solid var(--soft)', borderRadius: 16, overflow: 'hidden', padding: 0, textAlign: 'left', cursor: 'pointer', color: 'inherit', display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start' }}>
-                {rich && <PlacePhoto p={p} size={undefined} style={{ display: 'block', width: '100%', height: 96, borderRadius: 0, objectFit: 'cover' }} />}
-                <span className="col" style={{ padding: rich ? '9px 11px 11px' : '10px 11px', gap: 3 }}>
-                  {tag && <span className="pill" style={{ alignSelf: 'flex-start', background: k.bg, color: k.color, fontSize: 11 }}>{tag}</span>}
-                  <span style={{ font: '400 18px/1.15 var(--serif)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', paddingRight: rich ? 0 : 30 }}>{p.name}</span>
+                {/* A picture in both views (smaller in List); the + sits on it, clear of the tag. */}
+                <PlacePhoto p={p} size={undefined} style={{ display: 'block', width: '100%', height: rich ? 96 : 68, borderRadius: 0, objectFit: 'cover', flex: 'none' }} />
+                <span className="col" style={{ padding: rich ? '9px 11px 11px' : '8px 10px 10px', gap: 3 }}>
+                  {tag && <span className="pill" style={{ alignSelf: 'flex-start', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', background: k.bg, color: k.color, fontSize: 11 }}>{tag}</span>}
+                  <span style={{ font: '400 18px/1.15 var(--serif)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
                   <span className="s" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta || cat(p.category).label}</span>
                   {/* Always a third line, so every card is the same height. */}
                   <span className="s" style={{ color: hl ? TONE[hl.tone] : 'var(--mute)', fontWeight: hl ? 600 : 400, whiteSpace: 'nowrap' }}>{hl ? hl.text : 'Hours not known'}</span>
                 </span>
               </button>
-              {t && <button aria-label={'Add ' + p.name + ' to the plan'} onClick={() => onAdd(p)} style={{ position: 'absolute', top: rich ? 8 : 8, right: 8, width: 36, height: 36, borderRadius: 18, border: 0, background: 'rgba(250,248,243,.94)', boxShadow: '0 1px 4px rgba(30,26,22,.25)', display: 'grid', placeItems: 'center', cursor: 'pointer' }}><Icon n="plus" size={16} /></button>}
+              {t && <button aria-label={'Add ' + p.name + ' to the plan'} onClick={() => onAdd(p)} style={{ position: 'absolute', top: 6, right: 6, width: 36, height: 36, borderRadius: 18, border: 0, background: 'rgba(250,248,243,.94)', boxShadow: '0 1px 4px rgba(30,26,22,.25)', display: 'grid', placeItems: 'center', cursor: 'pointer' }}><Icon n="plus" size={16} /></button>}
             </div>
           );
         })}
