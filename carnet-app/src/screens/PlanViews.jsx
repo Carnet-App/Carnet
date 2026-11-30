@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../ui';
 import { cat, dayLabel, hm, fromMin, dur, tripNow, stayFor, areaOf, ticketsOf } from '../lib/util';
 import { buildDay } from '../lib/schedule';
@@ -19,19 +19,39 @@ function openMeals(dayItems, isPast) {
 }
 
 // The whole trip, one line per plan: what's next, at a glance. Days that are done fold away.
-export function PlanCompact({ t, me, days, onDay, jump }) {
+export function PlanCompact({ t, me, days, onDay, jump, onSee }) {
   const now = tripNow();
   const [showPast, setShowPast] = useState(false);
+  // Which day is at the top of the screen (just under the pinned days), as you scroll.
+  const jumping = useRef(0);
+  useEffect(() => {
+    if (!onSee) return;
+    let seen = null;
+    const look = () => {
+      if (Date.now() - jumping.current < 700) return; // a tap is scrolling us there; let it land
+      const line = 150;
+      let cur = null;
+      for (const el of document.querySelectorAll('[data-compact-day]')) { if (el.getBoundingClientRect().top <= line) cur = el.dataset.compactDay; }
+      cur = cur || document.querySelector('[data-compact-day]')?.dataset.compactDay;
+      if (cur && cur !== seen) { seen = cur; onSee(cur); }
+    };
+    // The app scrolls an inner panel, not the window: hear scrolling anywhere on the page.
+    document.addEventListener('scroll', look, { passive: true, capture: true });
+    return () => document.removeEventListener('scroll', look, { capture: true });
+  }, [onSee]);
   // A day picked above: open the past days if it's one of them, and scroll to it.
   useEffect(() => {
     if (!jump) return;
     if (jump.d < now.day) setShowPast(true);
+    jumping.current = Date.now();
     requestAnimationFrame(() => document.getElementById('compact-' + jump.d)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }, [jump?.n]);
   const [open, setOpen] = useState(null);
-  const past = days.filter((d) => d < now.day);
+  // Days done fold away while the trip is on; once it's over, every day shows.
+  const over = !days.some((d) => d >= now.day);
+  const past = over ? [] : days.filter((d) => d < now.day);
   const pastCount = t.items.filter((i) => past.includes(i.day)).length;
-  const shown = showPast ? days : days.filter((d) => d >= now.day);
+  const shown = showPast || over ? days : days.filter((d) => d >= now.day);
   return (
     <div className="col" style={{ gap: 14 }}>
       {past.length > 0 && !showPast && (
@@ -47,10 +67,15 @@ export function PlanCompact({ t, me, days, onDay, jump }) {
         const meals = openMeals(dayItems, d < now.day);
         let nowShown = !isToday;
         return (
-          <div key={d} id={'compact-' + d} className="col" style={{ gap: 0, scrollMarginTop: 12 }}>
-            <div className="between" style={{ padding: '4px 0 6px' }}>
-              <button className="k" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: isToday ? 'var(--ink)' : 'var(--mute)' }} onClick={() => onDay(d)}>{isToday ? 'Today · ' : ''}{dayLabel(d, { weekday: 'short', day: 'numeric' })} ›</button>
-              <span className="s">{count ? `${count} plan${count === 1 ? '' : 's'}` : 'nothing yet'}{meals ? ` · ${meals}` : ''}</span>
+          <div key={d} id={'compact-' + d} data-compact-day={d} className="col" style={{ gap: 0, scrollMarginTop: 'calc(var(--safe-t) + 96px)', ...(d === shown[shown.length - 1] && shown.length > 1 ? { minHeight: 'calc(100svh - var(--safe-t) - 240px)' } : null) }}>
+            {/* Where a day starts: a dark rule and its name, big. */}
+            <div style={{ borderTop: '2px solid var(--ink)', marginTop: 10, paddingTop: 10 }}>
+              <div className="between" style={{ alignItems: 'baseline', padding: '0 0 6px' }}>
+                <button onClick={() => onDay(d)} style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'var(--ink)', font: '400 24px/1.1 var(--serif)', textAlign: 'left' }}>
+                  {dayLabel(d, { weekday: 'long', day: 'numeric' })}{isToday && <span className="pill" style={{ marginLeft: 8, verticalAlign: 'middle', background: 'var(--ink)', color: '#F3EEE6', fontSize: 11 }}>Today</span>} <span className="s" style={{ fontSize: 16 }}>›</span>
+                </button>
+                <span className="s">{count ? `${count} plan${count === 1 ? '' : 's'}` : 'nothing yet'}{meals ? ` · ${meals}` : ''}</span>
+              </div>
             </div>
             {rows.map((r, i) => {
               const at = r.kind === 'item' ? r.start : r.from;
