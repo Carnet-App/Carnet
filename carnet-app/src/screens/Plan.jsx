@@ -3,7 +3,8 @@ import DayView from './DayView';
 import Proposals, { ProposalBanner } from './Proposals';
 import ItemEditor from './ItemEditor';
 import Ideas from './Ideas';
-import { PlanCompact, PlanTrip } from './PlanViews';
+import { PlanCompact } from './PlanViews';
+import { PlanTrip } from './TripView';
 import { useFlip } from '../lib/motion';
 import { daysBetween, dayLabel, tripNow } from '../lib/util';
 
@@ -56,7 +57,7 @@ export default function Plan({ t, me, open }) {
       <div ref={flipRef} className="col" style={{ gap: 'inherit' }}>
         {view === 'day' && <DayView t={t} me={me} day={day} />}
         {view === 'compact' && <PlanCompact t={t} me={me} days={days} onDay={toDay} jump={jump} onSee={seeDay} />}
-        {view === 'trip' && <PlanTrip t={t} days={days} onDay={toDay} />}
+        {view === 'trip' && <PlanTrip t={t} me={me} days={days} onDay={toDay} onEdit={(item, overrides) => setAdd({ item, overrides })} />}
       </div>
       {view === 'day' && unscheduled.length > 0 && <Ideas t={t} ideas={unscheduled} day={day} onOpen={(it, overrides) => setAdd({ item: it, overrides })} />}
       {add && <ItemEditor t={t} me={me} item={add.item} preset={add.preset} overrides={add.overrides} onClose={() => setAdd(null)} />}
