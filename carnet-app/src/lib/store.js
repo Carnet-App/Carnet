@@ -50,6 +50,7 @@ const VERSIONED = new Set(['expenses', 'settlements']);
 const NEWER = {
   items: ['tickets', 'photos', 'alternatives'],
   places: ['cuisine', 'price_level', 'price_text', 'hours', 'facts_src', 'google_id'],
+  stays: ['check_in', 'check_out', 'booking_ref', 'phone'],
 };
 function withoutNewer(table, row, error) {
   // The server names only the first column it doesn't know, so if it names any of them, hold all.

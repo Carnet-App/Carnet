@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Icon, Avatar } from '../ui';
 import DayView from './DayView';
 import Proposals, { ProposalBanner } from './Proposals';
-import { dayLabel, daysBetween, tripNow, NIGHT_ENDS, useLocation, stayFor, walkMin, toMin, hm, api, distM } from '../lib/util';
+import { dayLabel, daysBetween, tripNow, NIGHT_ENDS, useLocation, stayFor, walkMin, toMin, hm, api } from '../lib/util';
+import { StayPill, BackCard, MoveCard, StillHere } from './TodayCards';
 
 function useTransit(from, to, enabled) {
   const [r, setR] = useState(null);
@@ -27,9 +28,6 @@ export default function Today({ t, me, open }) {
   const pos = useLocation();
   const home = stayFor(stays, day);
   const isParis = /paris/i.test(trip.city);
-  const homeWalk = walkMin(pos, home);
-  const nearHome = pos && home && distM(pos, home) < 120;
-  const homeTransit = useTransit(pos, home, isParis && homeWalk > 15);
 
   const nowMin = tnow.min;
   // Next: tonight's plans, including ones after midnight entered on the next day ("01:00 club").
@@ -51,31 +49,25 @@ export default function Today({ t, me, open }) {
           <div className="k amber">{trip.name} · Day {idx} of {days.length} · {dayLabel(day)}</div>
           <h1 className="h1">{day === today ? 'Today' : dayLabel(day, { weekday: 'long' })}</h1>
         </div>
+        <div className="row" style={{ gap: 2 }}>
+        <button aria-label="Menu" onClick={() => open({ name: 'menu' })} className="icon" style={{ background: 'none', border: 0 }}><Icon n="menu" /></button>
         <button aria-label="Crew and trip settings" onClick={() => open({ name: 'crew' })} style={{ background: 'none', border: 0, display: 'flex', cursor: 'pointer', padding: 6 }}>
           {members.slice(0, 4).map((m, i) => <span key={m.id} style={{ marginLeft: i ? -9 : 0 }}><Avatar name={m.name || m.email} i={i} /></span>)}
           {!members.length && <Icon n="people" />}
         </button>
+        </div>
       </div>
 
+      <StillHere t={t} today={today} pos={pos} home={home} onAddStay={() => open({ name: 'crew' })} />
+
       {home ? (
-        <div className="soft between">
-          <div>
-            <div className="s">{pos ? (nearHome ? 'You’re at' : 'Home base') : 'Home base'}</div>
-            <div className="n">{home.name}</div>
-          </div>
-          {pos && !nearHome && (
-            <div style={{ textAlign: 'right' }}>
-              <div style={{ font: '600 14px/1.2 var(--sans)' }}>{homeWalk} min walk</div>
-              {homeTransit?.minutes && <div className="s">or {homeTransit.minutes} min · {homeTransit.lines?.join(', ')}</div>}
-            </div>
-          )}
-          {!pos && <button className="btn sm ghost" onClick={() => navigator.geolocation?.getCurrentPosition(() => {})}>Use my location</button>}
-        </div>
+        <StayPill home={home} pos={pos} city={trip.city} onOpen={() => open({ name: 'stay', id: home.id })} />
       ) : (
         <button className="card dashed between" style={{ cursor: 'pointer', textAlign: 'left' }} onClick={() => open({ name: 'crew' })}>
           <span><div className="k amber">Where are you staying?</div><div className="s">Add a home base so Carnet can work out travel times.</div></span><Icon n="home" />
         </button>
       )}
+      {day === today && <MoveCard t={t} day={day} nowMin={nowMin} />}
 
       {next && lb && (
         <button className="card dark between" style={{ cursor: 'pointer', textAlign: 'left' }} onClick={() => open({ name: 'map', focus: next.id })}>
@@ -88,6 +80,8 @@ export default function Today({ t, me, open }) {
           <Icon n="arrow" color="#E2B36A" />
         </button>
       )}
+
+      {!next && home && day === today && nowMin >= 20 * 60 && <BackCard home={home} pos={pos} city={trip.city} onOpen={() => open({ name: 'stay', id: home.id })} />}
 
       <ProposalBanner t={t} onOpen={() => setReview(true)} />
       {review && <Proposals t={t} onClose={() => setReview(false)} />}

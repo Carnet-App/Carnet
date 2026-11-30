@@ -139,3 +139,6 @@ input.in[type='time']::-webkit-date-and-time-value, input.in[type='date']::-webk
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+@keyframes slidein { from { transform: translateX(-100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { nav[aria-label="Carnet"] { animation: none !important; } }

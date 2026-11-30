@@ -1,3 +1,4 @@
+import { now } from './clock.js';
 // What a place is like: cuisine, price and opening hours, for filters, "Best now" and the place
 // sheet. Read from what was captured (a Google Maps card's type line, a guide's PRICES row, the
 // notes), from OpenStreetMap's tags, or from Google, and kept on the place.
@@ -123,7 +124,7 @@ export function fromGoogleHours(g) {
 
 const hm = (m) => `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 // At a moment (a Date): open now (and until when), or when it next opens today. null when unknown.
-export function openAt(hours, date = new Date()) {
+export function openAt(hours, date = now()) {
   const ps = hours?.periods;
   if (!ps?.length) return null;
   const d = (date.getDay() + 6) % 7;
@@ -139,7 +140,7 @@ export function openAt(hours, date = new Date()) {
   return { open: false, opens: later ? hm(later[0]) : null, opensIn: later ? later[0] - t : null, closedToday: !ps.some((p) => p[0] === d) };
 }
 // "Open till 23:00", "Opens 19:00", "Closed today": the one line a list row shows.
-export function hoursLine(hours, date = new Date()) {
+export function hoursLine(hours, date = now()) {
   const o = openAt(hours, date);
   if (!o) return null;
   if (o.open) return { text: o.closesIn <= 45 ? `Closes ${o.until}` : `Open till ${o.until}`, tone: o.closesIn <= 45 ? 'warn' : 'open' };

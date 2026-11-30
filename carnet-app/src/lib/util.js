@@ -1,6 +1,7 @@
 import { nameMatch } from './match.js';
 import { useEffect, useState } from 'react';
 import { authHeader } from './supabase';
+import { now, testPlace } from './clock.js';
 
 export const CATS = {
   explore: { label: 'Explore', color: '#2F6B57', bg: '#E3F1EA' },
@@ -48,11 +49,11 @@ export function guessCategory(tag = '', text = '') {
 }
 
 // ── Dates & times ─────────────────────────────────────────────────────
-export const todayISO = () => new Date().toLocaleDateString('en-CA');
+export const todayISO = () => now().toLocaleDateString('en-CA');
 // A trip's "now": the night runs on until 05:00, so 00:30 after Friday's show is still Friday
 // night, at minute 1470 (24:30) of Friday. Plan, Today and the day view all read the clock this way.
 export const NIGHT_ENDS = 5 * 60;
-export function tripNow(d = new Date()) {
+export function tripNow(d = now()) {
   const min = d.getHours() * 60 + d.getMinutes();
   if (min >= NIGHT_ENDS) return { day: d.toLocaleDateString('en-CA'), min };
   const y = new Date(d); y.setDate(y.getDate() - 1);
@@ -93,9 +94,9 @@ export const walkMin = (a, b) => {
 };
 
 export function useLocation() {
-  const [pos, setPos] = useState(null);
+  const [pos, setPos] = useState(() => testPlace());
   useEffect(() => {
-    if (!navigator.geolocation) return;
+    if (testPlace() || !navigator.geolocation) return; // test mode: you're where it says
     const id = navigator.geolocation.watchPosition(
       (p) => setPos({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
       () => {},
@@ -106,12 +107,28 @@ export function useLocation() {
   return pos;
 }
 
-// Current home base for a trip on a given day.
-export function stayFor(stays, day) {
-  const list = stays.filter((s) => s.lat != null);
-  return (
-    list.find((s) => (!s.from_date || s.from_date <= day) && (!s.to_date || s.to_date >= day)) || list[0] || null
-  );
+// Where you're based on a day. On a moving day (one stay ends, the next begins) it's the old one
+// until its check-out time (11:00 unless the stay says otherwise), then the new one. `min` is the
+// minute of the day; left out, it's now for today and the night (the new place) for other days.
+export function stayFor(stays, day, min) {
+  const list = (stays || []).filter((s) => s.lat != null);
+  const on = list.filter((s) => (!s.from_date || s.from_date <= day) && (!s.to_date || s.to_date >= day));
+  if (on.length > 1) {
+    const leaving = on.find((s) => s.to_date === day);
+    const arriving = on.find((s) => s.from_date === day) || on.find((s) => s !== leaving);
+    if (leaving && arriving) {
+      const m = min ?? (day === tripNow().day ? tripNow().min : 24 * 60);
+      return m < (toMin(leaving.check_out) ?? 11 * 60) ? leaving : arriving;
+    }
+  }
+  return on[0] || list[0] || null;
+}
+// A stay that ends on `day` and one that starts on it: a moving day.
+export function moveOn(stays, day) {
+  const list = (stays || []).filter((s) => s.lat != null);
+  const from = list.find((s) => s.to_date === day);
+  const to = list.find((s) => s.from_date === day && s !== from);
+  return from && to ? { from, to } : null;
 }
 
 // ── API helpers ───────────────────────────────────────────────────────

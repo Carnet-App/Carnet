@@ -15,6 +15,7 @@ import { hoursLine, closedDays, priceSigns, openAt } from '../lib/facts';
 import { bestNow, whyTag } from '../lib/bestNow';
 import { pickFour, picksLine, partOfDay } from '../lib/picks';
 import { useFlip } from '../lib/motion';
+import { now } from '../lib/clock';
 import VisitBlock, { NearPlan } from './VisitBlock';
 import { useHop, hasTransit, linesText } from '../lib/travel';
 import { useNear, setNear, planAnchors, placeAnchor, beforeTime } from '../lib/near';
@@ -155,7 +156,7 @@ export default function Places({ t, me, city, onBack, open }) {
   const onDay = before ? nearA.day : now.day;
   const bestOn = sort === 'best' && (!!before || tripOn || inTown(here));
   const best = useMemo(() => bestOn ? bestNow(list, {
-    ratings: rated, mineOf, showPassed, date: before || new Date(),
+    ratings: rated, mineOf, showPassed, date: before || now(),
     dayItems: (t?.items || []).filter((i) => i.day === onDay && i.id !== nearA?.id),
     plannedToday: new Set((t?.items || []).filter((i) => i.day === onDay && i.place_id).map((i) => i.place_id)),
   }) : null, [bestOn, list, rated, showPassed, t?.items, onDay, nearA?.id, before?.getTime()]);

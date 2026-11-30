@@ -107,6 +107,47 @@ async function reverse(url) {
 // named venues only, chains left out, ranked by how well they're described and how close.
 const NEARBY_KINDS = { eat: ['restaurant'], drink: ['bar', 'pub', 'biergarten'], coffee: ['cafe'] };
 const NEARBY_HOSTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+// Round the corner from where you're staying: the nearest Métro or train station, pharmacy,
+// supermarket and bakery (chains included), from OpenStreetMap. Free; kept at Cloudflare a month.
+const ESSENTIALS = [
+  ['station', 'Métro', (t) => t.railway === 'station' || t.station === 'subway' || (t.public_transport === 'station' && t.railway)],
+  ['pharmacy', 'Pharmacy', (t) => t.amenity === 'pharmacy'],
+  ['supermarket', 'Supermarket', (t) => t.shop === 'supermarket' || t.shop === 'convenience'],
+  ['bakery', 'Bakery', (t) => t.shop === 'bakery'],
+];
+async function essentials(url, ctx) {
+  const lat = +url.searchParams.get('lat'), lng = +url.searchParams.get('lng');
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return json({ error: 'lat and lng' }, 400);
+  const edge = typeof caches !== 'undefined' ? caches.default : null;
+  const key = new Request(`https://${url.host}/api/essentials?at=${lat.toFixed(4)},${lng.toFixed(4)}`);
+  const hit = edge && (await edge.match(key));
+  if (hit) return hit;
+  const a = `around:600,${lat.toFixed(5)},${lng.toFixed(5)}`;
+  const q = `[out:json][timeout:12];(nwr(${a})["railway"="station"];nwr(${a})["station"="subway"];nwr(${a})["amenity"="pharmacy"];nwr(${a})["shop"~"^(supermarket|convenience|bakery)$"];);out center tags 200;`;
+  let data = null;
+  for (const host of NEARBY_HOSTS) {
+    try {
+      const res = await fetch(host, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': UA }, body: 'data=' + encodeURIComponent(q) });
+      if (res.ok) { data = await res.json(); break; }
+    } catch {}
+  }
+  if (!data) return json({ near: [], error: 'map data unavailable' }, 200);
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dist = (b) => { const x = toRad(b.lng - lng) * Math.cos(toRad((lat + b.lat) / 2)), y = toRad(b.lat - lat); return Math.round(Math.sqrt(x * x + y * y) * 6371000); };
+  const near = [];
+  for (const [kind, label, test] of ESSENTIALS) {
+    const best = (data.elements || [])
+      .map((e) => ({ t: e.tags || {}, at: e.center || { lat: e.lat, lon: e.lon } }))
+      .filter((e) => e.at.lat != null && test(e.t))
+      .map((e) => ({ kind, label, name: e.t.name || null, lat: e.at.lat, lng: e.at.lon, d: dist({ lat: e.at.lat, lng: e.at.lon }) }))
+      .sort((x, y) => x.d - y.d)[0];
+    if (best) near.push(best);
+  }
+  const res = json({ near }, 200, { 'cache-control': 'public, max-age=2592000' });
+  if (edge && near.length) { const put = edge.put(key, res.clone()); ctx?.waitUntil ? ctx.waitUntil(put) : await put; }
+  return res;
+}
+
 async function nearby(url) {
   const lat = +url.searchParams.get('lat'), lng = +url.searchParams.get('lng');
   const kind = url.searchParams.get('kind') || 'eat';
@@ -484,6 +525,8 @@ export default {
           return geo(url);
         case '/api/nearby':
           return nearby(url);
+        case '/api/essentials':
+          return essentials(url, ctx);
         case '/api/reverse':
           return reverse(url);
         case '/api/maplink':

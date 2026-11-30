@@ -17,6 +17,12 @@ import Money from './screens/Money';
 import Capture from './screens/Capture';
 import Crew from './screens/Crew';
 const MapView = lazy(() => import('./screens/MapView'));
+const Recap = lazy(() => import('./screens/Recap'));
+import Menu from './screens/Menu';
+import Stay from './screens/Stay';
+import TestMode from './screens/TestMode';
+import { testMode, clearTest } from './lib/clock';
+import { daysBetween } from './lib/util';
 import { useTrip } from './lib/hooks';
 import { recoverOwnProposals } from './lib/proposals';
 import { setMe } from './lib/me';
@@ -55,6 +61,7 @@ export default function App() {
 
   return (
     <div className="app">
+      {testMode() && <button className="status" onClick={clearTest} style={{ background: '#E7B65A', color: '#3D2A08', border: 0, cursor: 'pointer', font: '600 12px var(--sans)', top: 'auto', bottom: 'calc(92px + var(--safe-b))', whiteSpace: 'nowrap', maxWidth: '92vw', overflow: 'hidden', textOverflow: 'ellipsis' }}>Test mode · {testMode().label} · tap to turn off</button>}
       {status && <div className="status" title={failed[0]?.error} onClick={() => { if (!failed.length) return; if (confirm(`Server said: ${failed[failed.length - 1].error}\n\nTry sending ${failed.length > 1 ? 'them' : 'it'} again now?`)) retryNow(); }}>{status}</div>}
       {route.view === 'home' && <Home me={me} go={go} />}
       {route.view === 'guide' && <Places city={route.city} me={me} go={go} onBack={() => go({ view: 'home' })} />}
@@ -127,6 +134,10 @@ function TripShell({ route, go, me, myId, setRoute }) {
       <TabBar tab={route.tab} setTab={(tab) => go({ tab })} />
       {route.overlay?.name === 'capture' && <Capture t={t} me={me} onClose={close} go={go} />}
       {route.overlay?.name === 'crew' && <Crew t={t} me={me} onClose={close} go={go} />}
+      {route.overlay?.name === 'menu' && <Menu t={t} me={me} go={go} open={open} onClose={close} />}
+      {route.overlay?.name === 'stay' && (() => { const s = t.stays.find((x) => x.id === route.overlay.id) || t.stays[0]; return s ? <Stay t={t} stay={s} onClose={close} onAddStay={() => open({ name: 'crew' })} /> : null; })()}
+      {route.overlay?.name === 'test' && <TestMode t={t} onClose={close} />}
+      {route.overlay?.name === 'recap' && <Suspense fallback={null}><Recap t={t} me={me} days={daysBetween(t.trip.start_date, t.trip.end_date)} onClose={close} /></Suspense>}
       {route.overlay?.name === 'map' && <Suspense fallback={null}><MapView t={t} places={t.places} onClose={close} focus={route.overlay.focus} /></Suspense>}
     </>
   );

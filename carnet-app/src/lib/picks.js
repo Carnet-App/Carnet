@@ -1,3 +1,4 @@
+import { now } from './clock.js';
 // The four picks across the top of Places: two for what suits now and two for what comes next
 // (at 20:00, two dinners and two drinks), from your list, not been, a short walk away. The refresh
 // arrow moves both pairs on to the next-best, round and round.
@@ -65,7 +66,7 @@ export function picksLine(picks) {
 }
 
 // "Tonight", "This afternoon", "This morning", "Late tonight"
-export function partOfDay(date = new Date()) {
+export function partOfDay(date = now()) {
   const h = date.getHours() + date.getMinutes() / 60;
   return h < 5 || h >= 23 ? 'Late tonight' : h < 11 ? 'This morning' : h < 14.5 ? 'Lunchtime' : h < 17 ? 'This afternoon' : 'Tonight';
 }

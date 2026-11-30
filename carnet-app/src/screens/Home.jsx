@@ -19,7 +19,10 @@ export default function Home({ me, go }) {
   const today = todayISO();
   const now = trips.find((t) => t.start_date <= today && (t.end_date || t.start_date) >= today);
   const next = trips.filter((t) => t.start_date > today).sort((a, b) => a.start_date.localeCompare(b.start_date))[0];
-  const featured = now || next;
+  const upcoming = trips.filter((t) => t.start_date > today).sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const past = trips.filter((t) => (t.end_date || t.start_date) < today);
+  // Back within a fortnight: the recap and anything still to settle come first.
+  const justBack = past.find((t) => daysBetween(t.end_date, today).length <= 15);
 
   const cities = useMemo(() => {
     const m = {};
@@ -45,30 +48,66 @@ export default function Home({ me, go }) {
         <button className="link mute" onClick={async () => { if (confirm('Sign out on this phone?')) { await supabase.auth.signOut(); await resetLocal(); } }}>Sign out</button>
       </div>
 
-      <div className="k amber">Trips</div>
-      {featured && (
-        <button className="card dark col" style={{ textAlign: 'left', gap: 10, cursor: 'pointer' }} onClick={() => go({ view: 'trip', tripId: featured.id, tab: 'today' })}>
+      {justBack && !now && (
+        <div className="col" style={{ gap: 10 }}>
+          <h2 className="h2" style={{ font: '400 30px/1 var(--serif)' }}>Welcome back</h2>
+          <button className="card row" style={{ textAlign: 'left', cursor: 'pointer', gap: 12 }} onClick={() => go({ view: 'trip', tripId: justBack.id, tab: 'plan', overlay: { name: 'recap' } })}>
+            <span style={{ width: 64, height: 64, borderRadius: 14, background: 'linear-gradient(160deg,#A9452F,#5C2418)', flex: 'none' }} />
+            <span className="grow"><span className="k mute">{justBack.name} · just back</span><br /><span style={{ font: '400 22px/1.15 var(--serif)' }}>Your recap is ready</span></span>
+            <Icon n="arrow" size={18} />
+          </button>
+          {Math.abs(myNet(justBack.id)) > 0.004 && (
+            <div className="row" style={{ gap: 10, background: '#F6EAD3', borderRadius: 14, padding: '12px 14px', color: '#6B4510' }}>
+              <span className="grow" style={{ font: '500 13.5px/1.4 var(--sans)' }}><b>{myNet(justBack.id) < 0 ? `You owe ${money(-myNet(justBack.id), justBack.currency)}` : `You’re owed ${money(myNet(justBack.id), justBack.currency)}`}</b> for {justBack.name}.</span>
+              <button className="btn sm" style={{ background: '#6B4510' }} onClick={() => go({ view: 'trip', tripId: justBack.id, tab: 'money' })}>Settle up</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="k amber">{now ? 'Now' : 'Trips'}</div>
+      {now && (
+        <button className="card dark col" style={{ textAlign: 'left', gap: 10, cursor: 'pointer' }} onClick={() => go({ view: 'trip', tripId: now.id, tab: 'today' })}>
           <div className="between" style={{ alignItems: 'flex-start' }}>
             <div>
-              <div className="k" style={{ color: 'var(--gold)' }}>
-                {now ? `Now · day ${daysBetween(now.start_date, today).length} of ${daysBetween(now.start_date, now.end_date).length}` : 'Next up'}
-              </div>
-              <div style={{ font: '400 32px/1.05 var(--serif)', marginTop: 8 }}>{featured.name}</div>
-              <div className="s" style={{ color: '#B7AC9C' }}>{dayLabel(featured.start_date, { day: 'numeric', month: 'short' })} – {dayLabel(featured.end_date, { day: 'numeric', month: 'short' })}</div>
+              <div className="k" style={{ color: 'var(--gold)' }}>Day {daysBetween(now.start_date, today).length} of {daysBetween(now.start_date, now.end_date).length}</div>
+              <div style={{ font: '400 32px/1.05 var(--serif)', marginTop: 8 }}>{now.name}</div>
+              <div className="s" style={{ color: '#B7AC9C' }}>{dayLabel(now.start_date, { day: 'numeric', month: 'short' })} – {dayLabel(now.end_date, { day: 'numeric', month: 'short' })}</div>
             </div>
             <div className="row" style={{ gap: 0 }}>
-              {membersOf(featured.id).slice(0, 5).map((m, i) => <span key={m.id} style={{ marginLeft: i ? -8 : 0 }}><Avatar name={m.name || m.email} i={i} size={28} /></span>)}
+              {membersOf(now.id).slice(0, 5).map((m, i) => <span key={m.id} style={{ marginLeft: i ? -8 : 0 }}><Avatar name={m.name || m.email} i={i} size={28} /></span>)}
             </div>
           </div>
         </button>
       )}
-      <div className="col">
-        {trips.filter((t) => t !== featured).map((t) => (
-          <button key={t.id} className="card between" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go({ view: 'trip', tripId: t.id, tab: 'plan' })}>
-            <div><div className="k mute">{t.start_date > today ? 'Coming up' : 'Past'}</div><div className="n">{t.name}</div><div className="s">{dayLabel(t.start_date, { day: 'numeric', month: 'short' })} – {dayLabel(t.end_date, { day: 'numeric', month: 'short', year: 'numeric' })}</div></div>
-            <Icon n="arrow" size={18} />
+      {next && (() => {
+        const n = daysBetween(today, next.start_date).length - 1;
+        const stays = Object.values(s.stays).filter((x) => x.trip_id === next.id).length;
+        const plans = Object.values(s.items).filter((x) => x.trip_id === next.id && x.day).length;
+        const saved = Object.values(s.places).filter((p) => p.city && next.city && p.city.toLowerCase() === next.city.toLowerCase()).length;
+        const Tick = ({ ok, children, onClick }) => (
+          <div className="row" style={{ gap: 10, padding: '8px 0', borderTop: '1px solid #3A332C' }}>
+            {ok ? <Icon n="check" size={16} color="#7FC2A0" /> : <span style={{ width: 16, height: 16, borderRadius: '50%', border: '1.8px solid #8C8274', boxSizing: 'border-box', flex: 'none' }} />}
+            <span className="grow" style={{ font: '500 13.5px var(--sans)' }}>{children}</span>{onClick && <span style={{ font: '600 12px var(--sans)', color: '#E7B65A' }}>Open ›</span>}
+          </div>
+        );
+        return (
+          <button className="card dark col" style={{ textAlign: 'left', gap: 10, cursor: 'pointer' }} onClick={() => go({ view: 'trip', tripId: next.id, tab: 'plan' })}>
+            <div className="between"><span className="k" style={{ color: 'var(--gold)' }}>Next up</span><span className="pill" style={{ background: '#3A332C', color: '#F3EEE6' }}>{n === 0 ? 'today' : n === 1 ? 'tomorrow' : `${n} days`}</span></div>
+            <div style={{ font: '400 32px/1 var(--serif)' }}>{next.name}</div>
+            <div className="s" style={{ color: '#B7AC9C' }}>{dayLabel(next.start_date, { day: 'numeric', month: 'short' })} – {dayLabel(next.end_date, { day: 'numeric', month: 'short' })}{membersOf(next.id).length ? ` · ${membersOf(next.id).length} people` : ''}</div>
+            <div className="col" style={{ gap: 0, width: '100%' }}>
+              <Tick ok={stays > 0}>{stays ? `Where you’re staying: added` : 'Nowhere to stay added yet'}</Tick>
+              <Tick ok={plans > 0}>{saved} place{saved === 1 ? '' : 's'} saved{plans ? ` · ${plans} on a day` : ', nothing on a day yet'}</Tick>
+            </div>
           </button>
-        ))}
+        );
+      })()}
+      <div className="col">
+        {upcoming.filter((t) => t !== next).length > 0 && <div className="k mute" style={{ marginTop: 4 }}>Coming up</div>}
+        {upcoming.filter((t) => t !== next).map((t) => <TripRow key={t.id} t={t} go={go} />)}
+        {past.length > 0 && <div className="k mute" style={{ marginTop: 4 }}>Past</div>}
+        {past.map((t) => <TripRow key={t.id} t={t} go={go} past />)}
         <button className="btn ghost block" style={{ borderStyle: 'dashed', borderColor: '#C9A96E', color: 'var(--amber)' }} onClick={() => setNewTrip(true)}>+ New trip</button>
       </div>
 
@@ -130,6 +169,15 @@ export default function Home({ me, go }) {
       {newTrip && <NewTrip me={me} onClose={() => setNewTrip(false)} onDone={(id) => go({ view: 'trip', tripId: id, tab: 'today' })} />}
       {newCity && <NewCity onClose={() => setNewCity(false)} go={go} />}
     </div>
+  );
+}
+
+function TripRow({ t, go, past }) {
+  return (
+    <button className="card between" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go({ view: 'trip', tripId: t.id, tab: 'plan', ...(past ? { overlay: { name: 'recap' } } : {}) })}>
+      <div><div className="n">{t.name}</div><div className="s">{dayLabel(t.start_date, { day: 'numeric', month: 'short' })} – {dayLabel(t.end_date, { day: 'numeric', month: 'short', year: 'numeric' })}</div></div>
+      <span className="row s" style={{ gap: 4 }}>{past ? 'Recap' : ''}<Icon n="arrow" size={18} /></span>
+    </button>
   );
 }
 

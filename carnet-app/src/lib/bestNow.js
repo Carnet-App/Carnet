@@ -4,6 +4,7 @@
 // what the crew wants, then the nearest. Places you've been drop to the bottom; ones you (or most
 // of the crew) passed on are hidden until asked for.
 import { openAt } from './facts.js';
+import { now } from './clock.js';
 import { mealsOn } from './nearby.js';
 
 // When each kind of place suits, in minutes from midnight (past midnight runs on past 1440).
@@ -50,7 +51,7 @@ const voteOf = (list = [], me, mineOf) => {
 
 // places: with .walk (minutes, or null). ratings: Map place id → ratings. me: email.
 // plannedToday: Set of place ids already on today's plan. date: now.
-export function bestNow(places, { ratings = new Map(), me, mineOf, dayItems = [], plannedToday = new Set(), date = new Date(), showPassed = false } = {}) {
+export function bestNow(places, { ratings = new Map(), me, mineOf, dayItems = [], plannedToday = new Set(), date = now(), showPassed = false } = {}) {
   const min = date.getHours() * 60 + date.getMinutes();
   const had = doneToday(dayItems, min);
   const groups = { now: [], later: [], any: [], done: [], been: [] };
