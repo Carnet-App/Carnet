@@ -77,7 +77,10 @@ export function bestNow(places, { ratings = new Map(), me, mineOf, dayItems = []
     // A meal already sorted today keeps its label (dinner), so it can still be offered as an alternative.
     const row = { ...p, win: w?.sorted ? w0 : w || (w0 && had.has(w0.meal) ? w0 : null), open, votes: v };
     // Score inside a group: open now, crew wants it, near.
-    row.score = (open?.open ? 30 : open?.opens && open.opensIn <= 90 ? 15 : open ? -25 : 0) + v.up * 6 - v.down * 6 - (p.walk ?? 60) * 0.8;
+    // Nearest leads, minute for minute. Open now is a nudge (known hours shouldn't beat a place
+    // ten minutes closer whose hours we just don't know); shut for now is a real push down; each
+    // vote from the crew is worth a few minutes' walk.
+    row.score = -(p.walk ?? 60) + (open?.open ? 5 : open?.opens && open.opensIn <= 90 ? 2 : open ? -25 : 0) + v.up * 4 - v.down * 4;
     if (v.been || p.visited || down) { groups.been.push(row); continue; }
     if (!w) { (WINDOWS[p.category] ? groups.done : groups.any).push(row); continue; }
     if (w.sorted || had.has(w.meal)) { groups.done.push(row); continue; }

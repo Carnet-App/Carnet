@@ -24,6 +24,8 @@ export function pickFour(best, round = 0, { maxWalk = 20, wider = 35, known = tr
   const within = (m) => (r) => (r.walk == null ? !known : r.walk <= m);
   let near = within(maxWalk);
   if ([...g('now'), ...g('later')].filter(near).length < 4) near = within(wider);
+  // Still fewer than four: the nearest that suit, wherever they are (they're ordered nearest first).
+  if ([...g('now'), ...g('later')].filter(near).length < 4) near = within(Infinity);
   const now = g('now').filter(near);
   const later = g('later').filter(near);
   // Pair by kind: what suits now and ends soonest first (dinner before drinks at 20:00, lunch
@@ -64,6 +66,6 @@ export function picksLine(picks) {
 
 // "Tonight", "This afternoon", "This morning", "Late tonight"
 export function partOfDay(date = new Date()) {
-  const h = date.getHours();
-  return h < 5 || h >= 23 ? 'Late tonight' : h < 12 ? 'This morning' : h < 17 ? 'This afternoon' : 'Tonight';
+  const h = date.getHours() + date.getMinutes() / 60;
+  return h < 5 || h >= 23 ? 'Late tonight' : h < 11 ? 'This morning' : h < 14.5 ? 'Lunchtime' : h < 17 ? 'This afternoon' : 'Tonight';
 }

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import DayView from './DayView';
 import Proposals, { ProposalBanner } from './Proposals';
 import ItemEditor from './ItemEditor';
 import Ideas from './Ideas';
 import { PlanCompact, PlanTrip } from './PlanViews';
+import { useFlip } from '../lib/motion';
 import { daysBetween, dayLabel, tripNow } from '../lib/util';
 
 export default function Plan({ t, me, open }) {
@@ -17,6 +18,8 @@ export default function Plan({ t, me, open }) {
   const [view, setViewS] = useState(() => { try { return localStorage.getItem('carnet.plan.view') || (during ? 'day' : 'trip'); } catch { return during ? 'day' : 'trip'; } });
   const setView = (v) => { setViewS(v); try { localStorage.setItem('carnet.plan.view', v); } catch {} };
   const toDay = (d) => { setDay(d); setView('day'); };
+  const flipRef = useRef(null);
+  useFlip(flipRef);
   const [jump, setJump] = useState(null);
   const unscheduled = t.items.filter((i) => !i.day);
 
@@ -41,9 +44,11 @@ export default function Plan({ t, me, open }) {
       </div>}
       <ProposalBanner t={t} onOpen={() => setReview(true)} />
       {review && <Proposals t={t} onClose={() => setReview(false)} />}
-      {view === 'day' && <DayView t={t} me={me} day={day} />}
-      {view === 'compact' && <PlanCompact t={t} me={me} days={days} onDay={toDay} jump={jump} />}
-      {view === 'trip' && <PlanTrip t={t} days={days} onDay={toDay} />}
+      <div ref={flipRef} className="col" style={{ gap: 'inherit' }}>
+        {view === 'day' && <DayView t={t} me={me} day={day} />}
+        {view === 'compact' && <PlanCompact t={t} me={me} days={days} onDay={toDay} jump={jump} />}
+        {view === 'trip' && <PlanTrip t={t} days={days} onDay={toDay} />}
+      </div>
       {view === 'day' && unscheduled.length > 0 && <Ideas t={t} ideas={unscheduled} day={day} onOpen={(it, overrides) => setAdd({ item: it, overrides })} />}
       {add && <ItemEditor t={t} me={me} item={add.item} preset={add.preset} overrides={add.overrides} onClose={() => setAdd(null)} />}
     </div>

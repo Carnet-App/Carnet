@@ -53,17 +53,17 @@ export default function DayView({ t, me, day, pos }) {
             // Leave by: when the journey sets off to arrive in time, else the start minus the trip.
             const leave = w.depart || (r.to.start_time ? fromMin(Math.max(0, (+r.to.start_time.slice(0, 2) * 60 + +r.to.start_time.slice(3, 5)) - w.minutes)) : null);
             return (
-              <div key={i} className="tr" style={{ color: 'var(--ink)' }}><Icon n="metro" size={13} w={2} />
+              <div key={i} data-flip={`${day}-tr-${r.to.id}`} className="tr" style={{ color: 'var(--ink)' }}><Icon n="metro" size={13} w={2} />
                 <span><b style={{ fontWeight: 600 }}>{linesText(w.lines)}</b> · {w.minutes} min{leave ? ` · leave by ${leave}` : ''}<span style={{ color: 'var(--mute)' }}> · or {w.walk} min walk</span></span>
               </div>
             );
           }
-          return <div key={i} className="tr"><Icon n="walk" size={12} w={2} />{r.minutes} min walk{transit && r.minutes >= TRANSIT_FROM && day >= now.day && navigator.onLine && !known(r.from, r.toLoc, atOf(r.to.day, r.to.start_time)) ? <span style={{ color: 'var(--mute)' }}> · checking transport…</span> : ''}</div>;
+          return <div key={i} data-flip={`${day}-tr-${r.to.id}`} className="tr"><Icon n="walk" size={12} w={2} />{r.minutes} min walk{transit && r.minutes >= TRANSIT_FROM && day >= now.day && navigator.onLine && !known(r.from, r.toLoc, atOf(r.to.day, r.to.start_time)) ? <span style={{ color: 'var(--mute)' }}> · checking transport…</span> : ''}</div>;
         }
         if (r.kind === 'gap') {
           const k = kindAt(r);
           return (
-            <div key={i} className="tl">
+            <div key={i} data-flip={`${day}-gap-${r.from}`} className="tl">
               <div className="tm">{fromMin(r.from)}</div>
               <div className="it" role="button" tabIndex={0} onClick={() => setSlot(r)} style={{ background: 'transparent', border: '1.5px dashed #C9A96E', cursor: 'pointer', minWidth: 0, overflow: 'hidden' }}>
                 <div className="between"><div className="k amber">{r.open ? 'Free from here' : `Free · ${dur(r.minutes)}`}</div><span className="s" style={{ color: '#8A5A14', fontWeight: 600 }}>Fill it ›</span></div>
@@ -101,7 +101,7 @@ export default function DayView({ t, me, day, pos }) {
               <span>Still going from {dayLabel(it.day, { weekday: 'short' })}: <b style={{ fontWeight: 600, color: 'var(--ink)' }}>{busyOther ? 'something on' : it.title}</b>{it.end_time ? `, until ${hm(it.end_time)}` : ''}</span>
             </button>
           ) :
-          <div key={it.id} className="col" style={{ gap: 4 }}>
+          <div key={it.id} data-flip={`${day}-${it.id}`} className="col" style={{ gap: 4 }}>
             <div className="tl">
             <div className="tm">{r.fromYesterday ? '00:00' : hm(it.start_time)}</div>
             <button className="it" style={st} onClick={() => !busyOther && setOpen(it)} disabled={busyOther}>

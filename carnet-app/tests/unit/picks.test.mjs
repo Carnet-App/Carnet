@@ -40,12 +40,12 @@ test('dinner already planned: drinks lead, with a dinner alternative', () => {
   assert.ok(!picks.some((p) => p.id === 'Been'));
 });
 
-test('no pin, no pick; too few nearby: look a little further', () => {
+test('no pin, no pick; too few nearby: look further until there are four', () => {
   const ps = [P('NoPin', 'drink', null), P('Near', 'drink', 10), P('Mid1', 'drink', 25), P('Mid2', 'drink', 30), P('Far', 'drink', 50)];
   const b = bestNow(ps, { date: sun(20, 30), me: 'seb', dayItems: [{ start_time: '19:00', category: 'eat' }] });
   const ids = pickFour(b, 0).picks.map((p) => p.id);
   assert.ok(!ids.includes('NoPin'));
-  assert.deepEqual(ids.sort(), ['Mid1', 'Mid2', 'Near']);
+  assert.deepEqual(ids.sort(), ['Far', 'Mid1', 'Mid2', 'Near'], 'still fewer than four within 35 min: the nearest, however far');
 });
 
 test('dinner on the plan: drinks, plus a dinner alternative or two', () => {
@@ -59,4 +59,11 @@ test('dinner on the plan: drinks, plus a dinner alternative or two', () => {
   // Only one drink nearby: still four, with dinner alternatives filling in.
   const few = bestNow([P('D1', 'eat', 5), P('D2', 'eat', 8), P('D3', 'eat', 9), P('B1', 'drink', 6)], { date: sun(20, 30), me: 'seb', dayItems: [{ start_time: '20:00', category: 'eat' }] });
   assert.equal(pickFour(few, 0).picks.length, 4);
+});
+
+test('nearest first: a place 13 min away beats one 35 min away that has known hours', () => {
+  const ps = [P('Charlot', 'eat', 35, { hours: { periods: [0, 1, 2, 3, 4, 5, 6].map((d) => [d, 450, 1500]) } }), P('Racines', 'eat', 13), P('Pristine', 'eat', 15)];
+  const b = bestNow(ps, { date: new Date(2026, 10, 30, 12, 55), me: 'seb' });
+  assert.deepEqual(b.groups.find((g) => g.key === 'now').rows.map((p) => p.id), ['Racines', 'Pristine', 'Charlot']);
+  assert.equal(partOfDay(new Date(2026, 10, 30, 12, 55)), 'Lunchtime');
 });

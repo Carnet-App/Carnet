@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, lazy, Suspense } from 'react';
+import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { Icon, Sheet, CatTag, StatusPill } from '../ui';
 import { upsert, remove, uid, useStore } from '../lib/store';
 import { getMe } from '../lib/me';
@@ -14,6 +14,7 @@ import { fromYourList } from '../lib/nearby';
 import { hoursLine, closedDays, priceSigns, openAt } from '../lib/facts';
 import { bestNow, whyTag } from '../lib/bestNow';
 import { pickFour, picksLine, partOfDay } from '../lib/picks';
+import { useFlip } from '../lib/motion';
 import VisitBlock, { NearPlan } from './VisitBlock';
 import { useHop, hasTransit, linesText } from '../lib/travel';
 import { useNear, setNear, planAnchors, placeAnchor, beforeTime } from '../lib/near';
@@ -97,6 +98,8 @@ export default function Places({ t, me, city, onBack, open }) {
   const [round, setRound] = useState(0);
   const [opened, setOpened] = useState(() => new Set());
   const toggle = (k) => setOpened((o) => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const pageRef = useRef(null);
+  useFlip(pageRef);
   const [within, setWithinS] = useState(() => keep('within', '0'));
   const [who, setWho] = useState('any');
   const [status, setStatus] = useState('all');
@@ -173,7 +176,7 @@ export default function Places({ t, me, city, onBack, open }) {
     const further = { key: 'further', title: `Further from ${nearA.name}`, sub: '', rows: far.sort((a, b) => (a.walk ?? 9e9) - (b.walk ?? 9e9)) };
     return at < 0 ? [...kept, further] : [...kept.slice(0, at), further, ...kept.slice(at)];
   };
-  const suggesting = !!best && !whole && !q.trim() && c === 'all' && status === 'all';
+  const suggesting = !!best && !whole && !q.trim() && status === 'all';
   const four = suggesting ? pickFour(best, round, { known: !!from }) : null;
   const picked = new Set((four?.picks || []).map((p) => p.id));
   const groups = best && !whole
@@ -184,7 +187,7 @@ export default function Places({ t, me, city, onBack, open }) {
     : [{ title: '', sub: '', rows: list }];
 
   return (
-    <div className="page">
+    <div className="page" ref={pageRef}>
       {onBack && <button className="link" style={{ alignSelf: 'flex-start', textDecoration: 'none' }} onClick={onBack}>‹ Carnet</button>}
       <div className="between" style={{ alignItems: 'flex-end' }}>
         <div>
@@ -270,7 +273,7 @@ export default function Places({ t, me, city, onBack, open }) {
           return (
             <div key={key} className="col" style={{ gap: 6, opacity: g.key === 'been' && !isOpen ? 0.8 : 1 }}>
               {(g.title || folding) && (
-                <button className="between" onClick={() => folding && toggle(key)} style={{ minHeight: 40, background: folding && !rows.length ? 'var(--card)' : 'none', border: folding && !rows.length ? '1px solid var(--soft)' : 0, borderRadius: 14, padding: folding && !rows.length ? '0 12px' : '4px 0 0', cursor: folding ? 'pointer' : 'default', textAlign: 'left', gap: 10, color: 'inherit' }}>
+                <button data-flip={'sec-' + key} className="between" onClick={() => folding && toggle(key)} style={{ minHeight: 40, background: folding && !rows.length ? 'var(--card)' : 'none', border: folding && !rows.length ? '1px solid var(--soft)' : 0, borderRadius: 14, padding: folding && !rows.length ? '0 12px' : '4px 0 0', cursor: folding ? 'pointer' : 'default', textAlign: 'left', gap: 10, color: 'inherit' }}>
                   <span className="row" style={{ gap: 8, minWidth: 0 }}><span style={{ width: 8, height: 8, borderRadius: 4, flex: 'none', background: tint(g) }} /><span className="k" style={{ color: tint(g) }}>{g.title || 'Your places'}{g.sub ? ` · ${g.sub}` : ''}</span></span>
                   {folding && <span className="row" style={{ gap: 8, flex: 'none' }}><span className="s">{g.rows.length}</span>{(isOpen || !rows.length) && <span className="pill" style={{ background: 'var(--soft)', color: 'var(--ink)', fontWeight: 600 }}>{isOpen ? 'Less ▴' : 'Show ▾'}</span>}</span>}
                 </button>
@@ -280,12 +283,12 @@ export default function Places({ t, me, city, onBack, open }) {
                   {rows.map(row)}
                 </div>
               )}
-              {preview && left > 0 && <button className="pill" onClick={() => toggle(key)} style={{ alignSelf: 'center', background: 'var(--soft)', color: 'var(--ink)', fontWeight: 600, border: 0, cursor: 'pointer', padding: '7px 12px' }}>Show {left} more ▾</button>}
+              {preview && left > 0 && <button data-flip={'more-' + key} className="pill" onClick={() => toggle(key)} style={{ alignSelf: 'center', background: 'var(--soft)', color: 'var(--ink)', fontWeight: 600, border: 0, cursor: 'pointer', padding: '7px 12px' }}>Show {left} more ▾</button>}
             </div>
           );
         });
       })()}
-      {suggesting && <button className="btn block" style={{ height: 50 }} onClick={() => { setWhole(true); setOpened(new Set()); window.scrollTo?.(0, 0); }}>See your whole list · {base.length} places</button>}
+      {suggesting && <button data-flip="whole" className="btn block" style={{ height: 50 }} onClick={() => { setWhole(true); setOpened(new Set()); window.scrollTo?.(0, 0); }}>See your whole list · {base.length} places</button>}
       {best && (best.passed > 0 || showPassed) && (
         <button className="link mute" style={{ alignSelf: 'center' }} onClick={() => setShowPassed(!showPassed)}>{showPassed ? 'Hide the ones you passed on' : `Show ${best.passed} you passed on`}</button>
       )}
@@ -390,7 +393,7 @@ function Picks({ rows, rich, t, title, sub, timeFor, onOpen, onAdd, onMore }) {
           const tag = p.alt ? `${whyTag(p).split(' · ')[0]} · alternative` : timeFor?.(p) && p.win ? `${whyTag(p).split(' · ')[0]} · ${timeFor(p)}` : whyTag(p);
           const meta = [p.cuisine, priceSigns(p), p.walk != null && away(p.walk)].filter(Boolean).join(' · ');
           return (
-            <div key={p.id} style={{ width: rich ? 172 : 150, flex: 'none', position: 'relative', scrollSnapAlign: 'start', display: 'flex' }}>
+            <div key={p.id} data-flip={'pick-' + p.id} style={{ width: rich ? 172 : 150, flex: 'none', position: 'relative', scrollSnapAlign: 'start', display: 'flex' }}>
               <button onClick={() => onOpen(p)} style={{ width: '100%', background: 'var(--card)', border: '1px solid var(--soft)', borderRadius: 16, overflow: 'hidden', padding: 0, textAlign: 'left', cursor: 'pointer', color: 'inherit', display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start' }}>
                 {/* A picture in both views (smaller in List); the + sits on it, clear of the tag. */}
                 <PlacePhoto p={p} size={undefined} style={{ display: 'block', width: '100%', height: rich ? 96 : 68, borderRadius: 0, objectFit: 'cover', flex: 'none' }} />
@@ -443,7 +446,7 @@ function PlaceRow({ p, first, rich, faded, it, backup, t, been, votes, by, onOpe
   const hl = hoursLine(p.hours);
   const why = whyLine(p);
   if (rich) return (
-    <div className="row" style={{ gap: 12, padding: 10, alignItems: 'flex-start', background: miss ? 'transparent' : 'var(--card)', border: miss ? '1.5px dashed #C9A96E' : '1px solid var(--soft)', borderRadius: 16, opacity: faded ? 0.72 : 1 }}>
+    <div data-flip={p.id} className="row" style={{ gap: 12, padding: 10, alignItems: 'flex-start', background: miss ? 'transparent' : 'var(--card)', border: miss ? '1.5px dashed #C9A96E' : '1px solid var(--soft)', borderRadius: 16, opacity: faded ? 0.72 : 1 }}>
       <button onClick={onOpen} className="row grow" style={{ gap: 12, background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer', minWidth: 0, color: 'inherit', alignItems: 'flex-start' }}>
         <PlacePhoto p={p} size={72} style={{ borderRadius: 12 }} />
         <span className="col" style={{ minWidth: 0, flex: 1, gap: 3 }}>
@@ -458,7 +461,7 @@ function PlaceRow({ p, first, rich, faded, it, backup, t, been, votes, by, onOpe
     </div>
   );
   return (
-    <div className="row" style={{ gap: 10, padding: '9px 12px 9px 0', borderTop: first ? 0 : '1px solid var(--soft)', borderLeft: `4px solid ${k.color}`, opacity: faded ? 0.72 : 1 }}>
+    <div data-flip={p.id} className="row" style={{ gap: 10, padding: '9px 12px 9px 0', borderTop: first ? 0 : '1px solid var(--soft)', borderLeft: `4px solid ${k.color}`, opacity: faded ? 0.72 : 1 }}>
       <button onClick={onOpen} className="row grow" style={{ gap: 10, background: 'none', border: 0, padding: '0 0 0 8px', textAlign: 'left', cursor: 'pointer', minWidth: 0, color: 'inherit' }}>
         <PlacePhoto p={p} size={46} />
         <span style={{ minWidth: 0, flex: 1 }}>
