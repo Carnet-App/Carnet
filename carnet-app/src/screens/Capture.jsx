@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet, Icon, CatTag } from '../ui';
 import { upsert, uid } from '../lib/store';
 import { placeFacts, priceFrom } from '../lib/facts';
@@ -12,20 +12,31 @@ import { nameMatch, rankResults, squashName } from '../lib/match';
 import ItemEditor from './ItemEditor';
 import { AddPlace } from './Places';
 import { useStore } from '../lib/store';
+import { toast } from '../lib/toast';
 
 // Screenshots, screen recordings, links and tickets in → places and plans out.
 // Unsure matches are always shown as a question, never saved blindly.
 // Works inside a trip (t given) or on its own (saves to a city guide; tickets pick a trip).
-export default function Capture({ t, me, onClose, defaultCity }) {
+// From the + sheet: files already chosen (and maybe already read, in `cache`), a pasted link, and
+// where places should land: 'saved' (the city guide), 'idea' (this trip, no day) or a day ('YYYY-MM-DD').
+export default function Capture({ t, me, onClose, defaultCity, files: given, cache, link: givenLink, landAs }) {
   const fileRef = useRef();
   const [stage, setStage] = useState('pick'); // pick | reading | ticket | venues | manual
   const [progress, setProgress] = useState('');
-  const [link, setLink] = useState('');
+  const [linkState, setLink] = useState('');
+  const link = linkState;
   const [result, setResult] = useState(null);
   const [manual, setManual] = useState(false);
   const city = t?.trip.city || defaultCity || localStorage.getItem('carnet-last-city') || '';
   const near = t?.trip.center_lat ? { lat: t.trip.center_lat, lng: t.trip.center_lng } : null;
   const [adding, setAdding] = useState(false);
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    if (given?.length) fromFiles(given);
+    else if (givenLink) fromLink(givenLink);
+  }, []);
 
   // One or several screenshots (a long post split in two, every slide of a carousel…).
   // Each is read on its own; places found on more than one are merged into one listing.
@@ -40,7 +51,7 @@ export default function Capture({ t, me, onClose, defaultCity }) {
         const isVideo = file.type.startsWith('video');
         const of = files.length > 1 ? ` (${i + 1} of ${files.length})` : '';
         setProgress(isVideo ? 'Watching the recording for names on screen…' : `Reading the ${/pdf/i.test(file.type) || /\.pdf$/i.test(file.name) ? 'PDF' : 'image'}${of}…`);
-        const r = isVideo ? await readVideo(file, (p) => setProgress(`Watching the recording… ${Math.round(p * 100)}%`)) : await readImage(file);
+        const r = cache?.get(file) || (isVideo ? await readVideo(file, (p) => setProgress(`Watching the recording… ${Math.round(p * 100)}%`)) : await readImage(file));
         const thumb = r.canvas ? await thumbBlob(r.canvas) : null;
         // One place's own page (a map app's card, a guide's entry): its name is the whole answer.
         const sheet = !isVideo ? placeCard(r.text) : null;
@@ -71,7 +82,8 @@ export default function Capture({ t, me, onClose, defaultCity }) {
     await understand(pages);
   }
 
-  async function fromLink() {
+  async function fromLink(given) {
+    const link = typeof given === 'string' ? given : linkState;
     setStage('reading');
     let text = link;
     let source = 'manual';
@@ -259,7 +271,7 @@ export default function Capture({ t, me, onClose, defaultCity }) {
       {stage === 'reading' && <div className="empty" style={{ paddingTop: 80 }}><div className="n">{progress || 'Reading…'}</div><div className="s" style={{ marginTop: 8 }}>The first read takes a few seconds while the text reader warms up.</div></div>}
 
       {stage === 'ticket' && <TicketForm t={t} me={me} r={result} onDone={onClose} onNotTicket={() => understand([{ notTicket: true, text: result.text, source: 'screenshot', thumb: result.thumb, photo: result.thumb, first: venueCandidates(result.text), pic: [] }])} />}
-      {stage === 'venues' && <VenueReview t={t} r={result} setR={setResult} onDone={onClose} />}
+      {stage === 'venues' && <VenueReview t={t} r={result} setR={setResult} onDone={onClose} landAs={landAs} />}
     </Sheet>
   );
 }
@@ -289,6 +301,7 @@ function TicketForm({ t: given, me, r, onDone, onNotTicket }) {
       id: uid(), trip_id: t.trip.id, title: f.title, category: f.category, day: f.day || null, start_time: f.time || null,
       status: 'booked', visibility: 'shared', booking_ref: f.ref || null, ...fields,
     });
+    toast(`${f.title} added${f.day ? ' to ' + dayLabel(f.day, { weekday: 'long' }) : ''} as booked`, { label: 'See it', go: { tab: 'wallet' } });
     onDone();
   }
   return (
@@ -375,9 +388,10 @@ function existingFor(v, city, places) {
   )) || null;
 }
 
-function VenueReview({ t, r, setR, onDone }) {
+function VenueReview({ t, r, setR, onDone, landAs }) {
+  const onDay = /^\d{4}-\d{2}-\d{2}$/.test(landAs || '') ? landAs : null;
   const [city, setCity] = useState(t?.trip.city || r.city || '');
-  const [alsoTrip, setAlsoTrip] = useState(!!t);
+  const [alsoTrip, setAlsoTrip] = useState(!!t && landAs !== 'saved');
   const [collection, setCollection] = useState(r.collection ?? null);
   const placesObj = useStore((s) => s.places);
   const places = useMemo(() => Object.values(placesObj || {}), [placesObj]);
@@ -396,6 +410,8 @@ function VenueReview({ t, r, setR, onDone }) {
   const hero = !r.many && (r.thumb ? urls.get(r.thumb) : picked?.google_id ? `/api/gphoto?id=${encodeURIComponent(picked.google_id)}` : null);
 
   async function save() {
+    let added = 0;
+    const names = [];
     if (!city.trim()) return;
     localStorage.setItem('carnet-last-city', city.trim());
     const stored = new Map();
@@ -444,8 +460,12 @@ function VenueReview({ t, r, setR, onDone }) {
       // Already on the trip under the same name (typed in, or from someone else's import)? Not twice.
       const sameOnTrip = (t?.items || []).some((i) => i.title && (norm(i.title) === norm(name) || similarity(i.title, name) >= 0.85));
       if (t && alsoTrip && city.toLowerCase() === t.trip.city?.toLowerCase() && !onTrip.has(id) && !sameOnTrip)
-        upsert('items', { id: uid(), trip_id: t.trip.id, place_id: id, title: name, category: v.cat || guessCategory(m?.osm_value, name), status: 'idea', visibility: 'shared', lat: m?.lat ?? null, lng: m?.lng ?? null, address: m?.address || null });
+        { upsert('items', { id: uid(), trip_id: t.trip.id, place_id: id, title: name, category: v.cat || guessCategory(m?.osm_value, name), status: onDay ? 'planned' : 'idea', day: onDay, visibility: 'shared', lat: m?.lat ?? null, lng: m?.lng ?? null, address: m?.address || null }); added++; }
+      names.push(name);
     }
+    const what = names.length === 1 ? names[0] : `${names.length} places`;
+    if (t && alsoTrip && added) toast(onDay ? `${what} added to ${dayLabel(onDay, { weekday: 'long' })}` : `${what} added as ${names.length === 1 ? 'an idea' : 'ideas'} for ${t.trip.name}`, onDay ? { label: 'See the day', go: { tab: 'plan' } } : { label: 'Put on a day', go: { tab: 'plan' } });
+    else if (names.length) toast(`${what} saved to your ${city} guide`, { label: 'See them', go: { tab: 'places' } });
     onDone();
   }
 
@@ -519,7 +539,7 @@ function VenueReview({ t, r, setR, onDone }) {
       )}
       {t && (
         <label className="row" style={{ justifyContent: 'space-between', font: '500 14px var(--sans)' }}>
-          Also add to {t.trip.name} as ideas
+          {onDay ? `Also put on ${dayLabel(onDay, { weekday: 'long' })}` : `Also add to ${t.trip.name} as ideas`}
           <input type="checkbox" checked={alsoTrip} onChange={(e) => setAlsoTrip(e.target.checked)} style={{ width: 22, height: 22, accentColor: '#1E1A16' }} />
         </label>
       )}

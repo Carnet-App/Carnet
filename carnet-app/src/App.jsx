@@ -14,11 +14,11 @@ import Plan from './screens/Plan';
 import Places from './screens/Places';
 import Wallet from './screens/Wallet';
 import Money from './screens/Money';
-import Capture from './screens/Capture';
 import Crew from './screens/Crew';
 const MapView = lazy(() => import('./screens/MapView'));
 const Recap = lazy(() => import('./screens/Recap'));
 import Menu from './screens/Menu';
+import AddSheet, { AddFab, Toaster } from './screens/Add';
 import Stay from './screens/Stay';
 import TestMode from './screens/TestMode';
 import { testMode, clearTest } from './lib/clock';
@@ -71,6 +71,21 @@ export default function App() {
 }
 
 function TripShell({ route, go, me, myId, setRoute }) {
+  // Files from holding the + (opened straight to the sorter), and links pasted anywhere.
+  const [dropFiles, setDropFiles] = useState(null);
+  useEffect(() => {
+    const onPaste = (e) => {
+      const el = e.target;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      const text = e.clipboardData?.getData('text') || '';
+      const url = text.match(/https?:\/\/\S+/)?.[0];
+      const files = [...(e.clipboardData?.files || [])];
+      if (files.length) { setDropFiles(files); setRoute((x) => ({ ...x, overlay: { name: 'capture' } })); }
+      else if (url) setRoute((x) => ({ ...x, overlay: { name: 'capture', link: url } }));
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, []);
   const t = useTrip(route.tripId, me, myId);
   // Changes refused as proposals while the app wrongly thought you needed approval: apply them now.
   useEffect(() => { recoverOwnProposals(t); }, [t.canEdit, t.trip?.id]);
@@ -126,13 +141,10 @@ function TripShell({ route, go, me, myId, setRoute }) {
   return (
     <>
       <Tab {...props} city={t.trip.city} />
-      {route.overlay !== 'capture' && (
-        <button className="fab" aria-label="Add or capture" onClick={() => open({ name: 'capture' })}>
-          <Icon n="plus" color="#F3EEE6" size={24} w={2} />
-        </button>
-      )}
+      {route.overlay?.name !== 'capture' && <AddFab tab={route.tab} onOpen={() => open({ name: 'capture' })} onFiles={(f) => { setDropFiles(f); open({ name: 'capture' }); }} />}
       <TabBar tab={route.tab} setTab={(tab) => go({ tab })} />
-      {route.overlay?.name === 'capture' && <Capture t={t} me={me} onClose={close} go={go} />}
+      {route.overlay?.name === 'capture' && <AddSheet t={t} me={me} tab={route.tab} go={go} files={dropFiles} link={route.overlay.link} onClose={() => { setDropFiles(null); close(); }} />}
+      <Toaster go={go} />
       {route.overlay?.name === 'crew' && <Crew t={t} me={me} onClose={close} go={go} />}
       {route.overlay?.name === 'menu' && <Menu t={t} me={me} go={go} open={open} onClose={close} />}
       {route.overlay?.name === 'stay' && (() => { const s = t.stays.find((x) => x.id === route.overlay.id) || t.stays[0]; return s ? <Stay t={t} stay={s} onClose={close} onAddStay={() => open({ name: 'crew' })} /> : null; })()}

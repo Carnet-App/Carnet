@@ -348,7 +348,7 @@ function Breakdown({ t, me, head, expenses, whose, setWhose, cat, setCat, row, l
   );
 }
 
-function CostSheet({ t, me, e: e0, own, onClose }) {
+export function CostSheet({ t, me, e: e0, own, onClose, startMode }) {
   const e = e0 || (own ? own[0] : null);
   const emails = t.members.map((m) => m.email.toLowerCase());
   // An edit keeps the cost's own currency (F6); a new cost uses the trip's.
@@ -366,7 +366,7 @@ function CostSheet({ t, me, e: e0, own, onClose }) {
     const even = evenMinor(e.amount_minor ?? toMinor(e.amount, cur), ks);
     return ks.length > 0 && ks.every((k) => even[k] === startShares[k]);
   })();
-  const [mode, setMode] = useState(own ? 'own' : wasEven ? 'evenly' : 'custom');
+  const [mode, setMode] = useState(own ? 'own' : startMode || (wasEven ? 'evenly' : 'custom'));
   const [ownAmts, setOwnAmts] = useState(() => own ? Object.fromEntries(own.map((r) => [r.payer_email, String(r.amount)])) : {});
   const ownMinor = Object.fromEntries(Object.entries(ownAmts).map(([k, v]) => [k, toMinor(v, cur)]).filter(([, v]) => v > 0));
   const ownTotal = Object.values(ownMinor).reduce((a, b) => a + b, 0);
@@ -456,7 +456,7 @@ function CostSheet({ t, me, e: e0, own, onClose }) {
 }
 
 // Photograph the bill → tap who had what → submit to trip expenses. Runs entirely on the phone.
-function ReceiptSplit({ t, me, onClose }) {
+export function ReceiptSplit({ t, me, onClose, file: givenFile }) {
   const [ownPaid, setOwnPaid] = useState(false);
   const fileRef = useRef();
   const emails = t.members.map((m) => m.email.toLowerCase());
@@ -476,6 +476,8 @@ function ReceiptSplit({ t, me, onClose }) {
   const [thumb, setThumb] = useState(null);
   const [inspect, setInspect] = useState(null);
 
+  const startedRead = useRef(false);
+  useEffect(() => { if (givenFile && !startedRead.current) { startedRead.current = true; read(givenFile); } }, []);
   async function read(file) {
     if (!file) return;
     setBusy('Reading the receipt on your phone…');
