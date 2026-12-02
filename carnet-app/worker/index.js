@@ -148,6 +148,35 @@ async function essentials(url, ctx) {
   return res;
 }
 
+// Where you're standing: named places within about 80 m (anything with a name that's a venue,
+// shop, sight or park), closest first, from OpenStreetMap. Free; not cached (you move).
+const HERE_CAT = (t) => (t.amenity === 'restaurant' || t.amenity === 'fast_food' ? 'eat' : ['bar', 'pub', 'biergarten', 'nightclub'].includes(t.amenity) ? (t.amenity === 'nightclub' ? 'dance' : 'drink') : t.amenity === 'cafe' || t.shop === 'bakery' || t.shop === 'pastry' ? 'coffee' : t.tourism || t.historic || ['theatre', 'cinema', 'arts_centre'].includes(t.amenity) ? 'culture' : t.leisure === 'park' || t.shop ? 'explore' : 'other');
+async function here(url) {
+  const lat = +url.searchParams.get('lat'), lng = +url.searchParams.get('lng');
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return json({ error: 'lat and lng' }, 400);
+  const a = `around:80,${lat.toFixed(5)},${lng.toFixed(5)}`;
+  const q = `[out:json][timeout:10];(nwr(${a})["name"]["amenity"~"^(restaurant|fast_food|cafe|bar|pub|biergarten|nightclub|theatre|cinema|arts_centre|ice_cream)$"];nwr(${a})["name"]["shop"];nwr(${a})["name"]["tourism"~"^(museum|gallery|attraction|viewpoint|hotel)$"];nwr(${a})["name"]["historic"];nwr(${a})["name"]["leisure"~"^(park|garden)$"];);out center tags 60;`;
+  let data = null;
+  for (const host of NEARBY_HOSTS) {
+    try {
+      const res = await fetch(host, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': UA }, body: 'data=' + encodeURIComponent(q) });
+      if (res.ok) { data = await res.json(); break; }
+    } catch {}
+  }
+  if (!data) return json({ places: [], error: 'map data unavailable' }, 200);
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dist = (b) => { const x = toRad(b.lng - lng) * Math.cos(toRad((lat + b.lat) / 2)), y = toRad(b.lat - lat); return Math.round(Math.sqrt(x * x + y * y) * 6371000); };
+  const seen = new Set();
+  const places = (data.elements || [])
+    .map((e) => ({ t: e.tags || {}, at: e.center || { lat: e.lat, lon: e.lon } }))
+    .filter((e) => e.at.lat != null && e.t.name)
+    .map((e) => ({ name: e.t.name, lat: e.at.lat, lng: e.at.lon, d: dist({ lat: e.at.lat, lng: e.at.lon }), category: HERE_CAT(e.t), kind: e.t.cuisine || e.t.amenity || e.t.shop || e.t.tourism || e.t.historic || e.t.leisure || '', address: [e.t['addr:housenumber'], e.t['addr:street']].filter(Boolean).join(' ') || null, osm: `${e.t.amenity ? 'amenity' : e.t.shop ? 'shop' : 'other'}` }))
+    .filter((p) => (seen.has(p.name) ? false : seen.add(p.name)))
+    .sort((x, y) => x.d - y.d)
+    .slice(0, 8);
+  return json({ places }, 200, { 'cache-control': 'no-store' });
+}
+
 async function nearby(url) {
   const lat = +url.searchParams.get('lat'), lng = +url.searchParams.get('lng');
   const kind = url.searchParams.get('kind') || 'eat';
@@ -527,6 +556,8 @@ export default {
           return nearby(url);
         case '/api/essentials':
           return essentials(url, ctx);
+        case '/api/here':
+          return here(url);
         case '/api/reverse':
           return reverse(url);
         case '/api/maplink':

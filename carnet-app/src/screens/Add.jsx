@@ -14,7 +14,9 @@ import { colsFor, suggestTime, TCOLS } from '../lib/tripGrid';
 import Capture from './Capture';
 import ItemEditor from './ItemEditor';
 import { AddPlace } from './Places';
-import { CostSheet, ReceiptSplit } from './Money';
+import { CostSheet, ReceiptSplit, PaySheet } from './Money';
+import { upsert, uid } from '../lib/store';
+import { api, distM, norm } from '../lib/util';
 import { saveItem } from './TripView';
 import { toast } from '../lib/toast';
 
@@ -132,6 +134,8 @@ export default function AddSheet({ t, me, tab, onClose, go, files: given, link: 
   if (sub?.kind === 'cost') return <CostSheet t={t} me={me} e={null} own={null} startMode={sub.mode} onClose={onClose} />;
   if (sub?.kind === 'receipt') return <ReceiptSplit t={t} me={me} onClose={onClose} />;
   if (sub?.kind === 'ideas') return <IdeaPick t={t} day={sub.day} onClose={onClose} />;
+  if (sub?.kind === 'pay') return <PaySheet t={t} me={me} onClose={onClose} />;
+  if (sub?.kind === 'here') return <WhereAmI t={t} pos={pos} asIdea={tab !== 'places'} onSearch={() => setSub({ kind: 'place', near: here })} onClose={onClose} />;
 
   const row = (title, subline, onClick, icon = 'plus') => (
     <button key={title} className="card row" onClick={onClick} style={{ textAlign: 'left', gap: 12, padding: '11px 14px', cursor: 'pointer', width: '100%' }}>
@@ -149,7 +153,7 @@ export default function AddSheet({ t, me, tab, onClose, go, files: given, link: 
   const only = {
     today: [
       onTrip(now.day) && row('A plan for later today', freeLater ? `Free from about ${freeLater}` : 'Time, place, who’s going', () => setSub({ kind: 'plan', overrides: { day: now.day, ...(freeLater ? { start_time: freeLater } : {}) } }), 'plan'),
-      row('Save where I am', here ? 'Finds the places right around you' : 'Turn on location to use this', () => setSub({ kind: 'place', near: here }), 'pin'),
+      row('Save where I am', 'Names the place you’re standing in', () => setSub({ kind: 'here' }), 'pin'),
       row('Log a cost now', 'Lunch, a taxi, anything you just paid for', () => setSub({ kind: 'cost' }), 'receipt'),
     ],
     plan: [
@@ -158,7 +162,7 @@ export default function AddSheet({ t, me, tab, onClose, go, files: given, link: 
     ],
     places: [
       row('Search for a place', 'By name, or paste a Google Maps link', () => setSub({ kind: 'place', near: t.trip.center_lat ? { lat: t.trip.center_lat, lng: t.trip.center_lng } : null }), 'search'),
-      row('Save where I am', here ? 'Finds the places right around you' : 'Turn on location to use this', () => setSub({ kind: 'place', near: here }), 'pin'),
+      row('Save where I am', 'Names the place you’re standing in', () => setSub({ kind: 'here' }), 'pin'),
     ],
     wallet: [row('Type in a booking', 'A table, a show, a train, with its reference', () => setSub({ kind: 'plan', overrides: { status: 'booked', ...(dayHere ? { day: dayHere } : {}) } }), 'ticket')],
   }[tab]?.filter(Boolean) || [];
@@ -232,6 +236,7 @@ export default function AddSheet({ t, me, tab, onClose, go, files: given, link: 
             {row('Scan a receipt', 'Tap who had what; tip and VAT handled', () => setSub({ kind: 'receipt' }), 'receipt')}
             {row('Type a cost', 'Amount, who paid, split evenly or not', () => setSub({ kind: 'cost' }), 'plus')}
             {row('Each paid their own', 'Counts in the totals; nobody owes anybody', () => setSub({ kind: 'cost', mode: 'own' }), 'people')}
+            {row('Record a payment', 'Someone paid someone back outside the app', () => setSub({ kind: 'pay' }), 'check')}
           </div>
           <div className="row" style={{ gap: 10, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
             <Icon n="camera" size={18} color="#6F665B" />
@@ -281,6 +286,44 @@ function IdeaPick({ t, day, onClose }) {
           );
         })}
       </div>
+    </Sheet>
+  );
+}
+
+// "Save where I am": the named places within about 80 m of you, closest first. One tap saves it
+// (and, inside a trip, adds it as an idea). Not there? Search instead.
+function WhereAmI({ t, pos, asIdea, onSearch, onClose }) {
+  const [list, setList] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!pos) return;
+    api('/api/here', { lat: pos.lat.toFixed(5), lng: pos.lng.toFixed(5) }).then((r) => setList(r.places || [])).catch(() => setErr('Couldn’t look that up. You might be offline.'));
+  }, [pos?.lat, pos?.lng]);
+  const city = t.trip.city || '';
+  function save(p) {
+    const existing = t.places.find((x) => norm(x.name) === norm(p.name) && (x.lat == null || distM(x, p) < 150));
+    const id = existing?.id || uid();
+    if (!existing) upsert('places', { id, city, name: p.name, category: p.category, address: p.address, lat: p.lat, lng: p.lng, source: 'here', needs_check: false });
+    if (asIdea && !t.items.some((i) => i.place_id === id)) upsert('items', { id: uid(), trip_id: t.trip.id, place_id: id, title: p.name, category: p.category, status: 'idea', visibility: 'shared', lat: p.lat, lng: p.lng, address: p.address });
+    toast(asIdea ? `${p.name} added as an idea for ${t.trip.name}` : `${p.name} saved to your ${city} guide`, asIdea ? { label: 'Put on a day', go: { tab: 'plan' } } : { label: 'See it', go: { tab: 'places' } });
+    onClose();
+  }
+  return (
+    <Sheet title="Where are you?" onClose={onClose}>
+      {!pos && <div className="s">Finding you… Allow location if your phone asks.</div>}
+      {pos && !list && !err && <div className="s">Looking at what’s right here…</div>}
+      {err && <div className="s">{err}</div>}
+      {list && !list.length && <div className="s">Nothing with a name on the map right here.</div>}
+      <div className="col" style={{ gap: 0 }}>
+        {(list || []).map((p, i) => (
+          <button key={p.name} className="li drop-in" onClick={() => save(p)} style={{ width: '100%', background: 'none', border: 0, textAlign: 'left', cursor: 'pointer', animationDelay: `${i * 40}ms` }}>
+            <span style={{ width: 10, height: 10, borderRadius: '50%', background: cat(p.category).color, flex: 'none' }} />
+            <span className="grow"><span className="n" style={{ fontSize: 17 }}>{p.name}</span><br /><span className="s">{[cat(p.category).label, p.kind && p.kind !== p.category ? p.kind.replace(/_/g, ' ') : null, `${p.d} m`].filter(Boolean).join(' · ')}</span></span>
+            {i === 0 && p.d <= 30 && <span className="pill">Probably this</span>}
+          </button>
+        ))}
+      </div>
+      <button className="btn ghost block" onClick={onSearch}>Not listed? Search by name</button>
     </Sheet>
   );
 }

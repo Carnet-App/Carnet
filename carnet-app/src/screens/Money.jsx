@@ -13,6 +13,7 @@ import { saveInspection } from '../lib/inspect';
 import InspectPanel from './InspectPanel';
 import { SPEND, spendOf, catOfCost, byCategory, byDay, dayOfCost, spendLine } from '../lib/spend';
 import { useFlip } from '../lib/motion';
+import { toast } from '../lib/toast';
 
 export default function Money({ t, me }) {
   const { members, expenses, settlements, trip } = t;
@@ -221,6 +222,40 @@ export default function Money({ t, me }) {
       {add && <CostSheet t={t} me={me} e={add.id ? add : null} own={add.own || null} onClose={() => setAdd(null)} />}
       {scan && <ReceiptSplit t={t} me={me} onClose={() => setScan(false)} />}
     </div>
+  );
+}
+
+// Someone paid someone back outside the app (cash, a bank transfer): record it so the balances move.
+export function PaySheet({ t, me, onClose }) {
+  const emails = t.members.map((m) => m.email.toLowerCase());
+  const cur = (t.trip.currency || 'EUR').toUpperCase();
+  // Start from what you owe the most, if anything.
+  const net = useMemo(() => ledgers(t.expenses || [], t.settlements || [], cur).find((l) => l.currency === cur), [t.expenses, t.settlements]);
+  const owe = net ? simplify(net.net).filter((x) => x.from === me).sort((a, b) => b.amount - a.amount)[0] : null;
+  const [from, setFrom] = useState(me);
+  const [to, setTo] = useState(owe?.to || emails.find((e) => e !== me) || '');
+  const [amount, setAmount] = useState(owe ? String(owe.amount) : '');
+  const [id] = useState(() => uid());
+  const a = toMinor(amount, cur);
+  const ok = from && to && from !== to && a > 0;
+  const nm = (e) => (e === me ? 'You' : nameOf(t.members, e));
+  function save() {
+    upsert('settlements', { id, client_key: id, trip_id: t.trip.id, from_email: from, to_email: to, amount: fromMinor(a, cur), currency: cur, amount_minor: a, schema_version: 2 });
+    toast(`${nm(from)} paid ${nm(to)} ${money(fromMinor(a, cur), cur)}`, { label: 'See balances', go: { tab: 'money' } });
+    onClose();
+  }
+  return (
+    <Sheet title="Record a payment" onClose={onClose}>
+      <div className="s">Someone paid someone back outside the app. It counts towards settling up.</div>
+      <div className="row" style={{ gap: 8, alignItems: 'flex-end' }}>
+        <label className="f grow">Who paid<select className="in" value={from} onChange={(e) => setFrom(e.target.value)}>{emails.map((e) => <option key={e} value={e}>{nm(e)}</option>)}</select></label>
+        <span style={{ paddingBottom: 12 }}>→</span>
+        <label className="f grow">To<select className="in" value={to} onChange={(e) => setTo(e.target.value)}>{emails.filter((e) => e !== from).map((e) => <option key={e} value={e}>{nm(e)}</option>)}</select></label>
+      </div>
+      <label className="f">Amount ({cur})<input className="in" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(',', '.'))} placeholder="0.00" /></label>
+      {owe && from === me && to === owe.to && <div className="s">You owe {nm(owe.to)} {money(owe.amount, cur)} at the moment.</div>}
+      <button className="btn block" disabled={!ok} onClick={save}>Record {ok ? money(fromMinor(a, cur), cur) : 'payment'}</button>
+    </Sheet>
   );
 }
 
