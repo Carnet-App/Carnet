@@ -142,3 +142,7 @@ input.in[type='time']::-webkit-date-and-time-value, input.in[type='date']::-webk
 
 @keyframes slidein { from { transform: translateX(-100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { nav[aria-label="Carnet"] { animation: none !important; } }
+
+@keyframes ringdraw { from { stroke-dasharray: 0 1000; } }
+@keyframes barup { from { transform: scaleY(0); } }
+@media (prefers-reduced-motion: reduce) { svg circle, [style*='barup'] { animation: none !important; } }

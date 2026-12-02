@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet, Seg, Icon, Avatar } from '../ui';
 import { upsert, remove, uid } from '../lib/store';
 import { simplify, pairwise, itemShares, ledgers } from '../lib/money';
@@ -11,6 +11,8 @@ import { money, nameOf } from '../lib/util';
 import { notify } from '../lib/push';
 import { saveInspection } from '../lib/inspect';
 import InspectPanel from './InspectPanel';
+import { SPEND, spendOf, catOfCost, byCategory, byDay, dayOfCost, spendLine } from '../lib/spend';
+import { useFlip } from '../lib/motion';
 
 export default function Money({ t, me }) {
   const { members, expenses, settlements, trip } = t;
@@ -56,11 +58,62 @@ export default function Money({ t, me }) {
       currency: c, amount_minor: toMinor(x.amount, c), schema_version: 2 });
   }
 
+  // Costs, Breakdown or Settle up.
+  const [tab, setTabS] = useState(() => localStorage.getItem('carnet.split.tab') || 'costs');
+  const setTab = (v) => { setTabS(v); try { localStorage.setItem('carnet.split.tab', v); } catch {} };
+  const [cat, setCat] = useState(null); // a category to show only
+  const [more, setMore] = useState({}); // days opened past their first four
+  const [sel, setSel] = useState(null); // a Set of ids while selecting
+  const [pickFor, setPickFor] = useState(null); // costs to set a category on
+  const [whose, setWhose] = useState(null); // breakdown: null = whole group, me = my share
+  const listRef = useRef(null);
+  useFlip(listRef);
+  const catKey = (e) => catOfCost(e.own ? e.rows[0] : e, t.items || [], t.places || []).key;
+  const shown = cat ? listed.filter((e) => catKey(e) === cat) : listed;
+  // By day, newest first; each day its biggest four, then "Show more".
+  const days = useMemo(() => {
+    const m = new Map();
+    for (const e of shown) { const d = dayOfCost(e.own ? e.rows[0] : e); if (!m.has(d)) m.set(d, []); m.get(d).push(e); }
+    return [...m.entries()].sort((x, y) => y[0].localeCompare(x[0])).map(([day, rows]) => ({ day, rows: rows.sort((x, y) => (+y.amount || 0) - (+x.amount || 0)), total: Math.round(rows.reduce((s2, r) => s2 + (+r.amount || 0), 0) * 100) / 100 }));
+  }, [shown]);
+  const present = useMemo(() => byCategory(expenses.filter((e) => (e.currency || cur) === head.currency), t.items || [], null, t.places || []), [expenses, t.items]);
+  const myOwe = transfers.filter((x) => x.from === me);
+  const myOwed = transfers.filter((x) => x.to === me);
+  const total = useCountUp(head.total);
+  const mine = useCountUp(head.mine);
+  const selRows = sel ? listed.filter((e) => sel.has(e.key || e.id)) : [];
+  const flat = (rows) => rows.flatMap((e) => (e.own ? e.rows : [e]));
+  const selTotal = Math.round(selRows.reduce((a, e) => a + (+e.amount || 0), 0) * 100) / 100;
+  const selMine = Math.round(flat(selRows).reduce((a, e) => a + (e.own ? 0 : +e.shares?.[me] || 0), 0) * 100) / 100;
+  const toggle = (k) => { const n = new Set(sel); n.has(k) ? n.delete(k) : n.add(k); setSel(n); };
+  const setCategory = (rows, key) => { flat(rows).forEach((e) => upsert('expenses', { ...e, category: key })); setPickFor(null); setSel(null); };
+  const dayName = (d) => (d === 'undated' ? 'No date' : new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }));
+
+  const row = (e) => {
+    const k = e.key || e.id;
+    const c = spendOf(catKey(e));
+    const picked = sel?.has(k);
+    const tap = () => (sel ? toggle(k) : e.own ? setAdd({ own: e.rows }) : setAdd(e));
+    return (
+      <button key={k} data-flip={'cost-' + k} className="li" style={{ width: '100%', background: picked ? '#F1EBDF' : 'none', border: 0, textAlign: 'left', cursor: 'pointer', transition: 'background .2s' }} onClick={tap} aria-pressed={sel ? picked : undefined}>
+        {sel && <span aria-hidden="true" style={{ width: 22, height: 22, borderRadius: 7, flex: 'none', boxSizing: 'border-box', display: 'grid', placeItems: 'center', background: picked ? 'var(--ink)' : 'transparent', border: picked ? 0 : '2px solid #C9BFB0', transition: 'background .15s' }}>{picked && <Icon n="check" size={14} color="#fff" />}</span>}
+        {e.own
+          ? <span style={{ width: 26, height: 26, borderRadius: 13, background: '#E1F0E8', color: '#24563F', display: 'grid', placeItems: 'center', font: '600 11px var(--sans)', flex: 'none' }}>{e.rows.length}</span>
+          : <Avatar name={nameOf(members, e.payer_email)} i={Math.max(0, members.findIndex((m) => m.email === e.payer_email))} size={26} />}
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="n" style={{ fontSize: 16 }}>{e.title}</div>
+          <div className="row s" style={{ gap: 6, whiteSpace: 'nowrap', overflow: 'hidden' }}><span style={{ width: 7, height: 7, borderRadius: '50%', background: c.color, flex: 'none' }} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.label} · {e.own ? 'each paid their own' : `${name(e.payer_email)} paid · ${e.method || 'evenly'}`}</span></div>
+        </div>
+        <div style={{ textAlign: 'right' }}><div style={{ font: '600 13px var(--sans)' }}>{money(e.amount, e.currency)}</div><div className="s">you {money(e.own ? e.mine : e.shares?.[me] || 0, e.currency)}</div></div>
+      </button>
+    );
+  };
+
   return (
-    <div className="page">
+    <div className="page" style={sel ? { paddingBottom: 190 } : undefined}>
       <div className="between" style={{ alignItems: 'flex-end' }}>
         <div><div className="k amber">{trip.name} · {members.length} of you</div><h1 className="h1">Expenses</h1></div>
-        <div style={{ textAlign: 'right' }}><div style={{ font: '500 24px/1 var(--serif)' }}>{money(head.total, head.currency)}</div><div className="s">your share {money(head.mine, head.currency)}</div>
+        <div style={{ textAlign: 'right' }}><div style={{ font: '500 24px/1 var(--serif)' }}>{money(total, head.currency)}</div><div className="s">your share {money(mine, head.currency)}</div>
           {books.slice(1).map((l) => <div key={l.currency} className="s">+ {money(l.total, l.currency)} · yours {money(l.mine, l.currency)}</div>)}</div>
       </div>
       <div className="row">
@@ -68,53 +121,229 @@ export default function Money({ t, me }) {
         <button className="btn ghost grow" onClick={() => setAdd({})}>+ Add a cost</button>
       </div>
 
-      <div className="card dark col" style={{ gap: 10 }}>
-        <div className="between">
-          <span className="k" style={{ color: 'var(--gold)' }}>To settle up</span>
-          <label className="row" style={{ font: '500 12px var(--sans)', color: '#E9E2D6', gap: 8, cursor: 'pointer' }}>
-            Simplify
-            <input type="checkbox" checked={simp} onChange={(e) => { setSimp(e.target.checked); localStorage.setItem('carnet-simplify', e.target.checked ? 'yes' : 'no'); }} style={{ width: 20, height: 20, accentColor: '#E2B36A' }} />
-          </label>
-        </div>
-        {books.filter((l) => l.transfers.length).map((l) => (
-          <div key={l.currency} className="col" style={{ gap: 8 }}>
-            {books.length > 1 && <div className="s" style={{ color: '#B7AC9C' }}>In {l.currency}</div>}
-            {l.transfers.map((x, i) => (
-          <div key={i} className="row" style={{ background: '#2B2621', borderRadius: 12, padding: '8px 10px' }}>
-            <div className="grow" style={{ font: '500 13px var(--sans)' }}>{name(x.from)} → {name(x.to)}</div>
-            <div style={{ font: '500 18px var(--serif)' }}>{money(x.amount, x.currency)}</div>
-            <button className="btn sm" style={{ background: 'transparent', border: '1px solid #5A5148' }} onClick={() => markPaid(x)}>Paid</button>
-          </div>
-            ))}
-          </div>
-        ))}
-        {!transfers.length && <div className="s" style={{ color: '#B7AC9C' }}>{expenses.length ? 'Everyone’s square.' : 'Nothing to settle yet.'}</div>}
-        {transfers.length > 0 && <div className="s" style={{ color: '#B7AC9C' }}>{simp ? 'Fewest transfers — everyone still ends up exactly square.' : 'Who owes whom, netted pair by pair.'}{books.length > 1 ? ' Each currency is settled on its own, with no conversion.' : ''}</div>}
-      </div>
+      {tab !== 'settle' && (
+        <button className="card dark between" onClick={() => setTab('settle')} style={{ border: 0, textAlign: 'left', cursor: 'pointer', width: '100%' }}>
+          <span>
+            <span className="k" style={{ color: 'var(--gold)' }}>To settle up</span><br />
+            <span style={{ font: '500 14px var(--sans)', color: '#F3EEE6' }}>
+              {myOwe.length ? <>You owe {myOwe.map((x) => `${name(x.to)} `)}<b style={{ font: '400 20px var(--serif)' }}>{money(myOwe.reduce((a, x) => a + x.amount, 0), myOwe[0].currency)}</b></>
+                : myOwed.length ? <>You’re owed <b style={{ font: '400 20px var(--serif)' }}>{money(myOwed.reduce((a, x) => a + x.amount, 0), myOwed[0].currency)}</b></>
+                : transfers.length ? 'You’re square' : expenses.length ? 'Everyone’s square' : 'Nothing to settle yet'}
+            </span>
+            {transfers.length - myOwe.length - myOwed.length > 0 && <><br /><span style={{ font: '400 12px var(--sans)', color: '#B7AC9C' }}>+ {transfers.length - myOwe.length - myOwed.length} more between the others</span></>}
+          </span>
+          {transfers.length > 0 && <span style={{ font: '600 13px var(--sans)', color: '#E7B65A', flex: 'none' }}>{myOwe.length ? 'Pay ›' : 'See ›'}</span>}
+        </button>
+      )}
 
-      <div className="card" style={{ padding: '2px 14px' }}>
-        <div className="list">
-          {listed.map((e) => e.own ? (
-            <button key={e.key} className="li" style={{ width: '100%', background: 'none', border: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setAdd({ own: e.rows })}>
-              <span style={{ width: 26, height: 26, borderRadius: 13, background: '#E1F0E8', color: '#24563F', display: 'grid', placeItems: 'center', font: '600 11px var(--sans)', flex: 'none' }}>{e.rows.length}</span>
-              <div className="grow"><div className="n" style={{ fontSize: 16 }}>{e.title}</div><div className="s">each paid their own · {e.rows.map((r) => r.payer_email === me ? 'you' : nameOf(members, r.payer_email)).join(', ')}</div></div>
-              <div style={{ textAlign: 'right' }}><div style={{ font: '600 13px var(--sans)' }}>{money(e.amount, e.currency)}</div><div className="s">you {money(e.mine, e.currency)}</div></div>
-            </button>
-          ) : (
-            <button key={e.id} className="li" style={{ width: '100%', background: 'none', border: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => setAdd(e)}>
-              <Avatar name={nameOf(members, e.payer_email)} i={Math.max(0, members.findIndex((m) => m.email === e.payer_email))} size={26} />
-              <div className="grow"><div className="n" style={{ fontSize: 16 }}>{e.title}</div><div className="s">{name(e.payer_email)} paid · {e.method || 'evenly'}{e.receipt?.item_id ? ' · from the plan' : ''}</div></div>
-              <div style={{ textAlign: 'right' }}><div style={{ font: '600 13px var(--sans)' }}>{money(e.amount, e.currency)}</div><div className="s">you {money(e.shares?.[me] || 0, e.currency)}</div></div>
-            </button>
+      <Seg value={tab} onChange={(v) => { setTab(v); setSel(null); }} options={[['costs', 'Costs'], ['breakdown', 'Breakdown'], ['settle', 'Settle up']]} label="Split view" />
+
+      {tab === 'settle' && (
+        <div className="card dark col" style={{ gap: 10 }}>
+          <div className="between">
+            <span className="k" style={{ color: 'var(--gold)' }}>To settle up</span>
+            <label className="row" style={{ font: '500 12px var(--sans)', color: '#E9E2D6', gap: 8, cursor: 'pointer' }}>
+              Simplify
+              <input type="checkbox" checked={simp} onChange={(e) => { setSimp(e.target.checked); localStorage.setItem('carnet-simplify', e.target.checked ? 'yes' : 'no'); }} style={{ width: 20, height: 20, accentColor: '#E2B36A' }} />
+            </label>
+          </div>
+          {books.filter((l) => l.transfers.length).map((l) => (
+            <div key={l.currency} className="col" style={{ gap: 8 }}>
+              {books.length > 1 && <div className="s" style={{ color: '#B7AC9C' }}>In {l.currency}</div>}
+              {l.transfers.map((x) => (
+                <div key={`${x.from}>${x.to}`} data-flip={`pay-${x.from}-${x.to}`} className="row" style={{ background: '#2B2621', borderRadius: 12, padding: '8px 10px' }}>
+                  <div className="grow" style={{ font: '500 13px var(--sans)' }}>{name(x.from)} → {name(x.to)}</div>
+                  <div style={{ font: '500 18px var(--serif)' }}>{money(x.amount, x.currency)}</div>
+                  <button className="btn sm" style={{ background: 'transparent', border: '1px solid #5A5148' }} onClick={() => markPaid(x)}>Paid</button>
+                </div>
+              ))}
+            </div>
           ))}
-          {!expenses.length && <div className="empty">Tickets, taxis, shop runs and dinners all go here.</div>}
+          {!transfers.length && <div className="row" style={{ gap: 8, color: '#7FC2A0', font: '500 14px var(--sans)' }}>{expenses.length ? <><Icon n="check" size={18} color="#7FC2A0" />All square.</> : <span style={{ color: '#B7AC9C' }}>Nothing to settle yet.</span>}</div>}
+          {transfers.length > 0 && <div className="s" style={{ color: '#B7AC9C' }}>{simp ? 'Fewest transfers — everyone still ends up exactly square.' : 'Who owes whom, netted pair by pair.'}{books.length > 1 ? ' Each currency is settled on its own, with no conversion.' : ''}</div>}
+          {settlements.length > 0 && <div className="s" style={{ color: '#B7AC9C' }}>{settlements.length} payment{settlements.length > 1 ? 's' : ''} marked as paid.</div>}
         </div>
-      </div>
-      {settlements.length > 0 && <div className="s">{settlements.length} payment{settlements.length > 1 ? 's' : ''} marked as paid.</div>}
+      )}
+
+      {tab === 'breakdown' && <Breakdown t={t} me={me} head={head} expenses={expenses.filter((e) => (e.currency || cur) === head.currency)} whose={whose} setWhose={setWhose} cat={cat} setCat={setCat} row={row} listed={listed} catKey={catKey} />}
+
+      {tab === 'costs' && (
+        <>
+          {present.length > 1 && (
+            <div className="row" style={{ gap: 6, overflowX: 'auto', scrollbarWidth: 'none', margin: '0 -20px', padding: '0 20px' }}>
+              {[{ key: null, label: 'All' }, ...present].map((c) => (
+                <button key={c.key || 'all'} className={'chip' + (cat === c.key ? ' on' : '')} onClick={() => setCat(c.key)} style={{ flex: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {c.color && <span style={{ width: 8, height: 8, borderRadius: '50%', background: c.color }} />}{c.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="between">
+            <span className="s">{shown.length} cost{shown.length === 1 ? '' : 's'}{cat ? ` · ${spendOf(cat).label}` : ''}</span>
+            {listed.length > 0 && <button className="link" style={{ color: 'var(--amber)' }} onClick={() => setSel(sel ? null : new Set())}>{sel ? 'Done' : 'Select'}</button>}
+          </div>
+          <div ref={listRef} className="card" style={{ padding: '2px 14px' }}>
+            {days.map(({ day, rows, total: dt }, k) => {
+              const open = more[day] || rows.length <= 5;
+              return (
+                <div key={day} data-flip={'day-' + day} className="col" style={{ gap: 0 }}>
+                  <div className="between" style={{ padding: '14px 0 4px', borderTop: k ? '2px solid var(--ink)' : 0, marginTop: k ? 6 : 0 }}>
+                    <span style={{ font: '400 19px var(--serif)' }}>{dayName(day)}</span>
+                    {sel ? <button className="link" style={{ color: 'var(--amber)', fontSize: 12.5 }} onClick={() => { const n = new Set(sel); rows.forEach((r) => n.add(r.key || r.id)); setSel(n); }}>Select day</button>
+                      : <span className="s" style={{ fontWeight: 600 }}>{money(dt, rows[0]?.currency || cur)}</span>}
+                  </div>
+                  <div className="list">{(open ? rows : rows.slice(0, 4)).map(row)}</div>
+                  {!open && <button onClick={() => setMore({ ...more, [day]: true })} style={{ height: 40, border: 0, borderRadius: 10, background: 'var(--soft)', font: '600 12.5px var(--sans)', color: '#4F473E', margin: '6px 0 10px', cursor: 'pointer' }}>Show {rows.length - 4} more from {dayName(day).split(' ')[0]}</button>}
+                </div>
+              );
+            })}
+            {!expenses.length && <div className="empty">Tickets, taxis, shop runs and dinners all go here.</div>}
+          </div>
+        </>
+      )}
       <div className="s" style={{ textAlign: 'center', opacity: 0.5, fontSize: 12, marginTop: 24 }}>Version {__BUILD__} UTC</div>
+
+      {sel && (
+        <div className="col" style={{ position: 'fixed', left: 12, right: 12, bottom: 'calc(86px + var(--safe-b))', zIndex: 20, gap: 10, background: 'var(--ink)', color: '#F3EEE6', borderRadius: 18, padding: 14, boxShadow: '0 12px 30px -14px rgba(0,0,0,.5)', maxWidth: 560, margin: '0 auto' }}>
+          <div className="between"><span style={{ font: '600 14px var(--sans)' }}>{selRows.length ? `${selRows.length} cost${selRows.length === 1 ? '' : 's'} · ${money(selTotal, head.currency)}` : 'Tap costs to select them'}</span>{selRows.length > 0 && <span style={{ font: '500 12.5px var(--sans)', color: '#CFC6B8' }}>your share {money(selMine, head.currency)}</span>}</div>
+          <div className="row" style={{ gap: 8 }}>
+            <button className="btn" disabled={!selRows.length} style={{ flex: 1, background: '#F3EEE6', color: 'var(--ink)' }} onClick={() => setPickFor(selRows)}>Set category</button>
+            <button className="btn" disabled={!selRows.length} style={{ border: '1px solid #5A5148' }} onClick={() => { if (confirm(`Delete ${selRows.length} cost${selRows.length === 1 ? '' : 's'}?`)) { flat(selRows).forEach((e) => remove('expenses', e.id)); setSel(null); } }}>Delete</button>
+          </div>
+        </div>
+      )}
+      {pickFor && (
+        <Sheet title={`Category for ${pickFor.length} cost${pickFor.length === 1 ? '' : 's'}`} onClose={() => setPickFor(null)}>
+          <CatChips value={null} onPick={(k) => setCategory(pickFor, k)} />
+        </Sheet>
+      )}
 
       {add && <CostSheet t={t} me={me} e={add.id ? add : null} own={add.own || null} onClose={() => setAdd(null)} />}
       {scan && <ReceiptSplit t={t} me={me} onClose={() => setScan(false)} />}
+    </div>
+  );
+}
+
+// Numbers that count up to their new value (half a second), or jump for people who want less motion.
+function useCountUp(v) {
+  const [shown, setShown] = useState(v);
+  const from = useRef(0);
+  useEffect(() => {
+    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) { setShown(v); from.current = v; return; }
+    const a = from.current, start = performance.now();
+    let raf;
+    const step = (now) => {
+      const k = Math.min(1, (now - start) / 550);
+      const e = 1 - Math.pow(1 - k, 3);
+      setShown(Math.round((a + (v - a) * e) * 100) / 100);
+      if (k < 1) raf = requestAnimationFrame(step); else from.current = v;
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [v]);
+  return shown;
+}
+
+export function CatChips({ value, onPick }) {
+  return (
+    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+      {SPEND.map((c) => (
+        <button key={c.key} type="button" className={'chip' + (value === c.key ? ' on' : '')} onClick={() => onPick(c.key)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: c.color }} />{c.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// The ring: one arc per category, drawn round when it appears. Tap a slice (or a row) to show only it.
+function Ring({ cats, total, sub, on, onPick, cur }) {
+  const R = 86, W = 30, C = 2 * Math.PI * R;
+  let at = 0;
+  return (
+    <svg role="img" aria-label={`Spending by category: ${cats.map((c) => `${c.label} ${Math.round((c.amount / (total || 1)) * 100)}%`).join(', ')}`} width="220" height="220" viewBox="0 0 220 220" style={{ display: 'block', margin: '0 auto' }}>
+      <g transform="rotate(-90 110 110)">
+        {cats.map((c, i) => {
+          const len = (c.amount / (total || 1)) * C;
+          const gap = cats.length > 1 ? Math.min(3, len / 3) : 0;
+          const el = (
+            <circle key={c.key} cx="110" cy="110" r={R} fill="none" stroke={c.color} strokeWidth={on === c.key ? W + 8 : W}
+              strokeDasharray={`${Math.max(0, len - gap)} ${C}`} strokeDashoffset={-at} opacity={on && on !== c.key ? 0.22 : 1}
+              style={{ cursor: 'pointer', transition: 'opacity .25s, stroke-width .25s', animation: `ringdraw .7s cubic-bezier(.2,.8,.2,1) ${i * 70}ms backwards` }}
+              onClick={() => onPick(on === c.key ? null : c.key)} />
+          );
+          at += len;
+          return el;
+        })}
+      </g>
+      <text x="110" y="108" textAnchor="middle" style={{ font: '400 30px var(--serif)', fill: 'var(--ink)' }}>{money(on ? cats.find((c) => c.key === on)?.amount || 0 : total, cur).replace(/\.\d\d$/, '')}</text>
+      <text x="110" y="130" textAnchor="middle" style={{ font: '400 11.5px var(--sans)', fill: 'var(--mute)' }}>{sub}</text>
+    </svg>
+  );
+}
+
+function Breakdown({ t, me, head, expenses, whose, setWhose, cat, setCat, row, listed, catKey }) {
+  const items = t.items || [];
+  const cats = byCategory(expenses, items, whose, t.places || []);
+  const total = Math.round(cats.reduce((a, c) => a + c.amount, 0) * 100) / 100;
+  const days = byDay(expenses, whose);
+  const maxDay = Math.max(1, ...days.map((d) => d.amount));
+  const topDay = days.reduce((a, d) => (!a || d.amount > a.amount ? d : a), null);
+  const people = Math.max(1, t.members.length);
+  const biggest = expenses.reduce((a, e) => (!a || +e.amount > +a.amount ? e : a), null);
+  const picked = cat ? cats.find((c) => c.key === cat) : null;
+  const pickedRows = cat ? listed.filter((e) => catKey(e) === cat) : [];
+  const cur = head.currency;
+  const wd = (d) => (d === 'undated' ? '–' : new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short' }));
+  if (!expenses.length) return <div className="empty">Add a few costs and the breakdown appears here.</div>;
+  return (
+    <div className="col" style={{ gap: 14 }}>
+      <div className="row" style={{ gap: 6, justifyContent: 'center' }}>
+        <button className={'chip' + (!whose ? ' on' : '')} onClick={() => setWhose(null)}>Whole group</button>
+        <button className={'chip' + (whose ? ' on' : '')} onClick={() => setWhose(me)}>Just my share</button>
+      </div>
+      <Ring key={whose || 'all'} cur={cur} cats={cats} total={total} on={cat} onPick={setCat}
+        sub={picked ? `${picked.label.toLowerCase()} · ${Math.round((picked.amount / total) * 100)}%` : `${whose ? 'your share' : 'whole group'} · ${days.length} day${days.length === 1 ? '' : 's'}`} />
+      {!picked && <div style={{ font: '400 19px/1.3 var(--serif)', textAlign: 'center' }}>{spendLine(cats)}</div>}
+      {picked ? (
+        <div className="col" style={{ gap: 6 }}>
+          <div className="between"><span className="row" style={{ gap: 8 }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: picked.color }} /><span style={{ font: '400 24px var(--serif)' }}>{picked.label}</span></span><button className="chip" onClick={() => setCat(null)}>✕ All</button></div>
+          <div className="s">{pickedRows.length} cost{pickedRows.length === 1 ? '' : 's'} · {money(picked.amount, cur)}{whose ? ' your share' : ''}</div>
+          <div className="card" style={{ padding: '2px 14px' }}><div className="list">{pickedRows.sort((a, b) => (+b.amount || 0) - (+a.amount || 0)).map(row)}</div></div>
+        </div>
+      ) : (
+        <div className="card" style={{ padding: '2px 14px' }}>
+          <div className="list">
+            {cats.map((c) => (
+              <button key={c.key} className="li" onClick={() => setCat(c.key)} style={{ width: '100%', background: 'none', border: 0, textAlign: 'left', cursor: 'pointer' }}>
+                <span style={{ width: 10, height: 10, borderRadius: '50%', background: c.color, flex: 'none' }} />
+                <span className="grow" style={{ font: '500 14px var(--sans)' }}>{c.label}</span>
+                <span className="s" style={{ width: 40, textAlign: 'right' }}>{Math.round((c.amount / total) * 100)}%</span>
+                <span style={{ width: 90, textAlign: 'right', font: '600 14px var(--sans)' }}>{money(c.amount, cur)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {days.length > 1 && (
+        <div className="card col" style={{ gap: 10 }}>
+          <div className="k" style={{ color: 'var(--ink)' }}>By day</div>
+          <div role="img" aria-label="Spending by day" style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 110 }}>
+            {days.map((d, i) => (
+              <div key={d.day} className="col" style={{ flex: 1, gap: 4, alignItems: 'center', height: '100%', justifyContent: 'flex-end' }}>
+                <div title={money(d.amount, cur)} style={{ width: '100%', maxWidth: 44, height: `${Math.max(4, (d.amount / maxDay) * 86)}%`, borderRadius: 6, background: d === topDay ? 'var(--ink)' : '#C9BFB0', transformOrigin: 'bottom', animation: `barup .5s cubic-bezier(.2,.8,.2,1) ${i * 50}ms backwards` }} />
+                <span className="s" style={{ fontSize: 10.5 }}>{wd(d.day)}</span>
+              </div>
+            ))}
+          </div>
+          {topDay && <div className="s">{new Date(topDay.day + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long' })} was the big one: {money(topDay.amount, cur)}.</div>}
+        </div>
+      )}
+      <div className="card col" style={{ gap: 0, padding: '2px 14px' }}>
+        <div className="li"><span className="grow" style={{ font: '500 14px var(--sans)' }}>{whose ? 'You, per day' : 'Per person, per day'}</span><span style={{ font: '600 14px var(--sans)' }}>{money(Math.round((total / (whose ? 1 : people) / Math.max(1, days.length)) * 100) / 100, cur)}</span></div>
+        {biggest && <div className="li"><span className="grow" style={{ font: '500 14px var(--sans)' }}>Biggest single cost</span><span style={{ font: '600 14px var(--sans)' }}>{biggest.title} · {money(biggest.amount, biggest.currency || cur)}</span></div>}
+      </div>
+      {head.currency && expenses.length && <div className="s" style={{ fontSize: 11.5 }}>Categories come from the plan and the cost’s name. Tap a cost to change one, or Select several on Costs.</div>}
     </div>
   );
 }
@@ -152,13 +381,17 @@ function CostSheet({ t, me, e: e0, own, onClose }) {
   const changedSplit = !e || mode !== (wasEven ? 'evenly' : 'custom') || amtMinor !== (e.amount_minor ?? toMinor(e.amount, cur)) ||
     (mode === 'evenly' ? who.join() !== Object.keys(e.shares || {}).join() : JSON.stringify(customMinor) !== JSON.stringify(Object.fromEntries(Object.entries(startShares).filter(([, v]) => v))));
   const saving = useRef(false);
+  // What it was for: chosen here, or worked out from the plan and the name.
+  const [catPick, setCatPick] = useState(e?.category || null);
+  const guess = catOfCost({ ...(e || {}), category: null, title }, t.items || [], t.places || []);
+  const catNow = catPick || guess.key;
 
   function save() {
     if (saving.current) return;
     saving.current = true;
     if (mode === 'own') {
       const { rows, drop } = ownRows({ group: (own && ownGroupOf(own[0])) || id, existing: own || (e ? [e] : []), title: title.trim(), currency: cur, amounts: ownMinor, tripId: t.trip.id, newId: uid });
-      rows.forEach((r) => upsert('expenses', r));
+      rows.forEach((r) => upsert('expenses', catPick ? { ...r, category: catPick } : r));
       drop.forEach((x) => remove('expenses', x));
       if (!e) notify(t.trip.id, { title: `${nameOf(t.members, me)} added ${title.trim()}`, body: `${money(fromMinor(ownTotal, cur), cur)} · each paid their own`, tag: 'money' });
       onClose();
@@ -171,6 +404,7 @@ function CostSheet({ t, me, e: e0, own, onClose }) {
     if (!e) notify(t.trip.id, { title: `${nameOf(t.members, me)} added ${title.trim()}`, body: `${money(amt, cur)} · you owe ${money(fromMinor(sharesMinor[me] || 0, cur), cur)}`, tag: 'money' });
     upsert('expenses', {
       ...(e || {}), id, client_key: e?.client_key || id, trip_id: t.trip.id, title: title.trim(), payer_email: payer, method, receipt: own ? null : e?.receipt ?? null,
+      ...(catPick ? { category: catPick } : {}),
       ...expenseFields({ amountMinor: amtMinor, sharesMinor, currency: cur, kind: e?.kind || 'expense', adjustments: changedSplit ? [] : e?.adjustments || [], validation: changedSplit ? 'manual' : e?.validation || 'manual' }),
     });
     onClose();
@@ -183,6 +417,11 @@ function CostSheet({ t, me, e: e0, own, onClose }) {
         <label className="f">Amount<input className="in" inputMode="decimal" value={amount} onChange={(x) => setAmount(x.target.value)} placeholder="0.00" /></label>
         <label className="f">Paid by<select className="in" value={payer} onChange={(x) => setPayer(x.target.value)}>{t.members.map((m) => <option key={m.id} value={m.email.toLowerCase()}>{m.name || m.email}</option>)}</select></label>
       </>}
+      <div className="col" style={{ gap: 6 }}>
+        <span className="k">What for</span>
+        <CatChips value={catNow} onPick={setCatPick} />
+        {!catPick && title.trim() && <div className="s" style={{ fontSize: 12 }}>{guess.how === 'plan' ? 'Set from the plan.' : guess.how === 'name' ? 'Guessed from the name.' : 'A guess. Tap to change.'}</div>}
+      </div>
       <Seg value={mode} onChange={setMode} options={[['evenly', 'Evenly'], ['custom', 'Custom'], ['own', 'Paid own']]} label="Split method" />
       {mode === 'own' ? (
         <div className="col">

@@ -51,6 +51,7 @@ const NEWER = {
   items: ['tickets', 'photos', 'alternatives'],
   places: ['cuisine', 'price_level', 'price_text', 'hours', 'facts_src', 'google_id'],
   stays: ['check_in', 'check_out', 'booking_ref', 'phone'],
+  expenses: ['category'],
 };
 function withoutNewer(table, row, error) {
   // The server names only the first column it doesn't know, so if it names any of them, hold all.
@@ -187,6 +188,11 @@ async function send(job) {
   let res = await supabase.from(job.table).upsert(versioned).select('revision');
   // Before the stage 2 database script runs, the server doesn't know these two columns yet.
   if (res.error && /op_id|base_revision/.test(res.error.message || '')) res = await supabase.from(job.table).upsert(row).select('revision');
+  // A newer column (a cost's category) before its script has run: send the rest.
+  if (res.error && NEWER[job.table]) {
+    const rest = withoutNewer(job.table, versioned, res.error);
+    if (Object.keys(rest).length < Object.keys(versioned).length) res = await supabase.from(job.table).upsert(rest).select('revision');
+  }
   return res;
 }
 
